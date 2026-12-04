@@ -1,0 +1,12 @@
+{
+  "import_validated_stix_item(bigint)": {
+    "sha256": "09f73a0d3adfd440f50d99482c9b78b9da5eeb708222167b0693a52c677e7f34",
+    "owner": "postgres",
+    "definer": false
+  },
+  "submit_stix_validation(bigint,jsonb,boolean,jsonb)": {
+    "sha256": "ea84ecbb49a329c6dbd06e69ab8a15b2f8e4af85e47be42c2be23afb2d0f2066",
+    "owner": "cti_validation_function_owner",
+    "definer": true
+  }
+}

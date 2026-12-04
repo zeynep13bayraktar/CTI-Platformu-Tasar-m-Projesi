@@ -1,0 +1,321 @@
+-- 29.7B2D additive candidate; only isolated synthetic cluster harness.
+DO $guard$ BEGIN
+ IF current_database() <> 'cti_platformu_v2_test_20261202_230037' OR current_setting('port') <> '55432'
+ OR to_regprocedure('cti.v2_manage_basic_group(bigint,bigint,text,bigint,text,text,uuid)') IS NULL THEN
+  RAISE EXCEPTION 'Isolated 29.7B2C test cluster required'; END IF;
+END $guard$;
+ALTER TABLE cti.v2_groups ADD COLUMN v2_review_revision uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid();
+ALTER TABLE cti.v2_authorized_members ADD COLUMN group_review_revision uuid;
+-- Historical group authorizations are intentionally NOT automatically approved.
+ALTER TABLE cti.v2_authorized_members ADD CONSTRAINT v2_am_group_review_required CHECK (
+ (member_kind='group' AND group_review_revision IS NOT NULL) OR (member_kind<>'group' AND group_review_revision IS NULL)) NOT VALID;
+GRANT UPDATE(v2_review_revision) ON cti.v2_groups TO cti_v2_iam_group_rpc_owner;
+CREATE POLICY v2_group_revision_update ON cti.v2_groups FOR UPDATE TO cti_v2_iam_group_rpc_owner USING (true) WITH CHECK (true);
+CREATE FUNCTION cti.v2_group_rotate_revision() RETURNS trigger LANGUAGE plpgsql
+ SET search_path=pg_catalog,cti,pg_temp AS $fn$
+BEGIN NEW.v2_review_revision:=pg_catalog.gen_random_uuid(); RETURN NEW; END $fn$;
+ALTER FUNCTION cti.v2_group_rotate_revision() OWNER TO cti_v2_iam_group_rpc_owner;
+REVOKE ALL ON FUNCTION cti.v2_group_rotate_revision() FROM PUBLIC;
+CREATE TRIGGER v2_group_rotate_revision BEFORE UPDATE ON cti.v2_groups FOR EACH ROW EXECUTE FUNCTION cti.v2_group_rotate_revision();
+CREATE FUNCTION cti.v2_group_touch_revision() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+ SET search_path=pg_catalog,cti,pg_temp AS $fn$
+BEGIN
+ IF TG_OP='DELETE' THEN UPDATE cti.v2_groups SET v2_review_revision=pg_catalog.gen_random_uuid() WHERE id=OLD.group_id;
+ ELSIF TG_OP='INSERT' THEN UPDATE cti.v2_groups SET v2_review_revision=pg_catalog.gen_random_uuid() WHERE id=NEW.group_id;
+ ELSE UPDATE cti.v2_groups SET v2_review_revision=pg_catalog.gen_random_uuid() WHERE id IN (OLD.group_id,NEW.group_id);
+ END IF;
+ RETURN NULL;
+END $fn$;
+ALTER FUNCTION cti.v2_group_touch_revision() OWNER TO cti_v2_iam_group_rpc_owner;
+REVOKE ALL ON FUNCTION cti.v2_group_touch_revision() FROM PUBLIC;
+CREATE TRIGGER v2_group_users_revision AFTER INSERT OR UPDATE OR DELETE ON cti.v2_group_users FOR EACH ROW EXECUTE FUNCTION cti.v2_group_touch_revision();
+CREATE TRIGGER v2_group_roles_revision AFTER INSERT OR UPDATE OR DELETE ON cti.v2_group_roles FOR EACH ROW EXECUTE FUNCTION cti.v2_group_touch_revision();
+-- Review data is scoped to the group's own organization; no cross-tenant roster leak.
+-- For a foreign group, its authorized organization must supply the reviewed revision out of band.
+GRANT SELECT ON cti.v2_group_users,cti.v2_group_roles TO cti_v2_am_rpc_owner;
+CREATE POLICY v2_am_review_group_users ON cti.v2_group_users FOR SELECT TO cti_v2_am_rpc_owner USING (true);
+CREATE POLICY v2_am_review_group_roles ON cti.v2_group_roles FOR SELECT TO cti_v2_am_rpc_owner USING (true);
+CREATE FUNCTION cti.v2_get_group_review(p_group bigint) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
+ SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_review jsonb; v_actor bigint:=cti.v2_actor_id();
+BEGIN
+ SELECT jsonb_build_object('group_id',g.id,'organization_id',g.organization_id,'name',g.name,'group_revision',g.v2_review_revision,
+  'user_ids',coalesce((SELECT jsonb_agg(u.user_id ORDER BY u.user_id) FROM cti.v2_group_users u WHERE u.group_id=g.id),'[]'::jsonb),
+  'role_ids',coalesce((SELECT jsonb_agg(r.role_id ORDER BY r.role_id) FROM cti.v2_group_roles r WHERE r.group_id=g.id),'[]'::jsonb)) INTO v_review
+ FROM cti.v2_groups g JOIN cti.organizations o ON o.id=g.organization_id AND o.is_active
+ WHERE g.id=p_group AND g.enabled AND cti.v2_has_permission(v_actor,g.organization_id,'stix.object.members.manage');
+ IF NOT FOUND THEN RAISE EXCEPTION 'Group review denied' USING ERRCODE='42501'; END IF;
+ RETURN v_review;
+END $fn$;
+ALTER FUNCTION cti.v2_get_group_review(bigint) OWNER TO cti_v2_am_rpc_owner;
+REVOKE ALL ON FUNCTION cti.v2_get_group_review(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION cti.v2_get_group_review(bigint) TO cti_tenant_reader;
+-- A group entry applies only to the exact reviewed roster/role revision.
+CREATE OR REPLACE FUNCTION cti.v2_member_allowed(p_version bigint,p_actor bigint,p_org bigint)
+ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+ SELECT EXISTS(SELECT 1 FROM cti.v2_authorized_members a WHERE a.version_id=p_version
+ AND (a.expires_at IS NULL OR a.expires_at>statement_timestamp()) AND (
+ (a.member_kind='user' AND a.member_id=p_actor) OR (a.member_kind='organization' AND a.member_id=p_org)
+ OR (a.member_kind='group' AND EXISTS(SELECT 1 FROM cti.v2_group_users gu JOIN cti.v2_groups g ON g.id=gu.group_id AND g.enabled
+ WHERE gu.group_id=a.member_id AND gu.user_id=p_actor AND gu.organization_id=p_org AND g.v2_review_revision=a.group_review_revision))))
+$fn$;
+CREATE OR REPLACE FUNCTION cti.v2_replace_authorized_members(p_version bigint,p_members jsonb,p_review text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint; v_owner bigint; v_visibility text; v_external boolean; v_embargo timestamptz;
+ v_now timestamptz:=clock_timestamp(); v_item jsonb; v_kind text; v_id bigint; v_expires timestamptz; v_old jsonb; v_new jsonb; v_lock_id bigint;
+BEGIN
+ v_actor:=cti.v2_actor_id();
+ IF v_actor IS NULL OR p_version IS NULL OR p_request IS NULL OR nullif(btrim(p_review),'') IS NULL OR length(p_review)>4000
+ OR jsonb_typeof(p_members) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+ IF jsonb_array_length(p_members)>500 THEN RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+ -- Management commands require a fresh statement snapshot.
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'Members denied: READ COMMITTED required' USING ERRCODE='42501'; END IF;
+ -- Refresh the time after the authorization gate.
+ v_now:=clock_timestamp();
+ SELECT owner_organization_id,visibility,redistribution_allowed,embargo_until INTO v_owner,v_visibility,v_external,v_embargo
+ FROM cti.object_access_policies WHERE version_id=p_version FOR UPDATE;
+ IF NOT FOUND OR v_visibility NOT IN ('private','organization') OR v_external IS DISTINCT FROM FALSE
+ OR (v_embargo IS NOT NULL AND v_embargo>v_now)
+ OR cti.v2_has_permission(v_actor,v_owner,'stix.object.members.manage') IS DISTINCT FROM TRUE
+ OR cti.v2_has_permission(v_actor,v_owner,'stix.object.read') IS DISTINCT FROM TRUE
+ OR NOT EXISTS(SELECT 1 FROM cti.stix_object_versions WHERE version_id=p_version AND object_type IN ('report','note','opinion','grouping','incident') AND (NOT(payload ? 'revoked') OR payload->'revoked'='false'::jsonb))
+ OR EXISTS(SELECT 1 FROM cti.organization_object_grants WHERE version_id=p_version)
+ OR EXISTS(SELECT 1 FROM cti.v2_common_intel_approvals WHERE version_id=p_version AND status='approved')
+ OR cti.stix_cross_org_marking_safe(p_version) IS DISTINCT FROM TRUE
+ OR cti.v2_marking_allowed(p_version,v_actor,v_owner,true) IS DISTINCT FROM TRUE THEN
+  RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+ -- Validate every entry before touching the existing list.
+ FOR v_item IN SELECT value FROM jsonb_array_elements(p_members) LOOP
+  IF jsonb_typeof(v_item) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+  IF (v_item - ARRAY['member_kind','member_id','expires_at','group_revision']::text[]) <> '{}'::jsonb
+  OR jsonb_typeof(v_item->'member_kind') IS DISTINCT FROM 'string'
+  OR jsonb_typeof(v_item->'member_id') IS DISTINCT FROM 'number'
+  OR (v_item->>'member_id') !~ '^[1-9][0-9]{0,18}$'
+  OR (v_item ? 'expires_at' AND jsonb_typeof(v_item->'expires_at') NOT IN ('null','string')) THEN
+   RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+  v_kind:=v_item->>'member_kind';
+  IF (v_kind='group' AND (jsonb_typeof(v_item->'group_revision') IS DISTINCT FROM 'string'
+       OR (v_item->>'group_revision') !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'))
+     OR (v_kind<>'group' AND v_item ? 'group_revision') THEN
+   RAISE EXCEPTION 'Members denied: group revision required' USING ERRCODE='42501'; END IF;
+  BEGIN
+   v_id:=(v_item->>'member_id')::bigint;
+   IF v_item->>'expires_at' IS NOT NULL AND (v_item->>'expires_at') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
+    RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+   v_expires:=(v_item->>'expires_at')::timestamptz;
+  EXCEPTION WHEN data_exception THEN RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END;
+  IF (v_expires IS NOT NULL AND (NOT isfinite(v_expires) OR v_expires<=v_now))
+  OR v_kind NOT IN ('user','group','organization')
+  OR (v_kind='user' AND NOT EXISTS(SELECT 1 FROM cti.users u JOIN cti.organizations o ON o.id=u.organization_id AND o.is_active JOIN cti.v2_org_memberships m ON m.user_id=u.id WHERE u.id=v_id AND u.is_active AND cti.v2_has_membership(u.id,m.organization_id)))
+  OR (v_kind='group' AND NOT EXISTS(SELECT 1 FROM cti.v2_groups g JOIN cti.organizations o ON o.id=g.organization_id AND o.is_active WHERE g.id=v_id AND g.enabled))
+  OR (v_kind='organization' AND NOT EXISTS(SELECT 1 FROM cti.organizations WHERE id=v_id AND is_active)) THEN
+   RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+ END LOOP;
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(p_members) e(v) GROUP BY v->>'member_kind',(v->>'member_id')::bigint HAVING count(*)>1) THEN RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+ -- Lock only the organizations and groups actually reviewed. Organization locks
+ -- are shared with group edits and exclusive with membership changes (cascades).
+ -- Stable ordering for multi-group requests; fail closed on contention.
+ FOR v_lock_id IN SELECT DISTINCT g.organization_id FROM jsonb_array_elements(p_members) e(v)
+  JOIN cti.v2_groups g ON g.id=(v->>'member_id')::bigint WHERE v->>'member_kind'='group' ORDER BY 1 LOOP
+  IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||v_lock_id::text,0)) THEN
+   RAISE EXCEPTION 'Members denied: organization membership change; review again' USING ERRCODE='42501'; END IF;
+ END LOOP;
+ FOR v_lock_id IN SELECT (v->>'member_id')::bigint FROM jsonb_array_elements(p_members) e(v)
+  WHERE v->>'member_kind'='group' ORDER BY 1 LOOP
+  IF NOT pg_try_advisory_xact_lock(hashtextextended('cti.iam.group:'||v_lock_id::text,0)) THEN
+   RAISE EXCEPTION 'Members denied: group change; review again' USING ERRCODE='42501'; END IF;
+ END LOOP;
+ IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_members) e(v) WHERE v->>'member_kind'='group'
+  AND NOT EXISTS (SELECT 1 FROM cti.v2_groups g JOIN cti.organizations o ON o.id=g.organization_id AND o.is_active
+   WHERE g.id=(v->>'member_id')::bigint AND g.enabled AND g.v2_review_revision=(v->>'group_revision')::uuid)) THEN
+  RAISE EXCEPTION 'Members denied: stale group review' USING ERRCODE='42501'; END IF;
+ -- Recheck authority after lock acquisition and reject expired entries.
+ v_now:=clock_timestamp();
+ IF cti.v2_has_permission(v_actor,v_owner,'stix.object.members.manage') IS DISTINCT FROM TRUE
+ OR cti.v2_has_permission(v_actor,v_owner,'stix.object.read') IS DISTINCT FROM TRUE
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(p_members) e(v) WHERE (v->>'expires_at')::timestamptz<=v_now) THEN
+  RAISE EXCEPTION 'Members denied' USING ERRCODE='42501'; END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('member_kind',member_kind,'member_id',member_id,'expires_at',expires_at,'group_revision',group_review_revision) ORDER BY member_kind,member_id),'[]'::jsonb) INTO v_old FROM cti.v2_authorized_members WHERE version_id=p_version;
+ INSERT INTO cti.v2_object_restrictions(version_id,enabled,changed_by,changed_at) VALUES(p_version,true,v_actor,v_now)
+ ON CONFLICT(version_id) DO UPDATE SET enabled=true,changed_by=excluded.changed_by,changed_at=excluded.changed_at;
+ DELETE FROM cti.v2_authorized_members WHERE version_id=p_version;
+ INSERT INTO cti.v2_authorized_members(version_id,member_kind,member_id,expires_at,granted_by,granted_at,group_review_revision)
+ SELECT p_version,v->>'member_kind',(v->>'member_id')::bigint,(v->>'expires_at')::timestamptz,v_actor,v_now,(v->>'group_revision')::uuid FROM jsonb_array_elements(p_members) e(v);
+ SELECT coalesce(jsonb_agg(jsonb_build_object('member_kind',member_kind,'member_id',member_id,'expires_at',expires_at,'group_revision',group_review_revision) ORDER BY member_kind,member_id),'[]'::jsonb) INTO v_new FROM cti.v2_authorized_members WHERE version_id=p_version;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,v_owner,'stix.object.members.replace','stix_version',p_version::text,'success',p_request,jsonb_build_object('previous_members',v_old,'new_members',v_new,'review_evidence',p_review,'restriction_enabled',true));
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_manage_secondary_membership(p_org bigint,p_user bigint,p_action text,p_expires timestamptz,p_reason text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id(); v_home bigint; v_old jsonb;
+BEGIN
+ IF v_actor IS NULL OR p_org IS NULL OR p_user IS NULL OR p_user=v_actor OR p_request IS NULL
+ OR p_action IS NULL OR p_action NOT IN ('add','remove') OR nullif(btrim(p_reason),'') IS NULL OR length(p_reason)>4000 THEN RAISE EXCEPTION 'Membership denied' USING ERRCODE='42501'; END IF;
+ -- Serialize 29.5B operations per transaction (other migrations not yet coordinated).
+ -- 29.7B2C: do not run security mutations against a transaction-old snapshot.
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('cti.iam.org:'||p_org::text,0));
+ IF cti.v2_has_permission(v_actor,p_org,'tenant.membership.manage.basic') IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'Membership denied' USING ERRCODE='42501'; END IF;
+ SELECT organization_id INTO v_home FROM cti.users WHERE id=p_user;
+ IF NOT FOUND OR v_home=p_org THEN RAISE EXCEPTION 'Membership denied' USING ERRCODE='42501'; END IF;
+ IF p_action='add' THEN
+  IF NOT EXISTS(SELECT 1 FROM cti.users u JOIN cti.organizations o ON o.id=u.organization_id WHERE u.id=p_user AND u.is_active AND o.is_active)
+  OR cti.v2_has_membership(p_user,v_home) IS DISTINCT FROM TRUE
+  OR (p_expires IS NOT NULL AND (NOT isfinite(p_expires) OR p_expires<=clock_timestamp()))
+  OR EXISTS(SELECT 1 FROM cti.v2_org_memberships WHERE user_id=p_user AND organization_id=p_org)
+  THEN RAISE EXCEPTION 'Membership denied' USING ERRCODE='42501'; END IF;
+  INSERT INTO cti.v2_org_memberships(user_id,organization_id,expires_at) VALUES(p_user,p_org,p_expires) ON CONFLICT DO NOTHING;
+ ELSE
+  IF p_expires IS NOT NULL OR EXISTS(SELECT 1 FROM cti.v2_org_user_roles r WHERE r.user_id=p_user AND r.organization_id=p_org AND NOT cti.v2_is_basic_role(r.role_id))
+  OR EXISTS(SELECT 1 FROM cti.v2_group_users gu JOIN cti.v2_group_roles gr ON gr.group_id=gu.group_id WHERE gu.user_id=p_user AND gu.organization_id=p_org AND NOT cti.v2_is_basic_role(gr.role_id)) THEN RAISE EXCEPTION 'Membership denied' USING ERRCODE='42501'; END IF;
+  SELECT to_jsonb(m) INTO v_old FROM cti.v2_org_memberships m WHERE user_id=p_user AND organization_id=p_org;
+  DELETE FROM cti.v2_org_memberships WHERE user_id=p_user AND organization_id=p_org;
+ END IF;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Membership denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'iam.membership.'||p_action,'user',p_user::text,'success',p_request,jsonb_build_object('reason',p_reason,'expires_at',p_expires,'previous',v_old));
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_create_basic_group(p_org bigint,p_name text,p_reason text,p_request uuid)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id(); v_gid bigint;
+BEGIN
+ IF v_actor IS NULL OR p_org IS NULL OR p_request IS NULL OR nullif(btrim(p_reason),'') IS NULL OR length(p_reason)>4000
+ OR nullif(btrim(p_name),'') IS NULL OR length(p_name)>128 THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+ -- 29.7B2C: do not run security mutations against a transaction-old snapshot.
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||p_org::text,0));
+ IF cti.v2_has_permission(v_actor,p_org,'tenant.group.manage.basic') IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.v2_groups(organization_id,name) VALUES(p_org,btrim(p_name)) ON CONFLICT DO NOTHING RETURNING id INTO v_gid;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'iam.group.create','group',v_gid::text,'success',p_request,jsonb_build_object('reason',p_reason,'name',btrim(p_name)));
+ RETURN v_gid;
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_manage_basic_group(p_org bigint,p_group bigint,p_action text,p_user bigint,p_role text,p_reason text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id(); v_rid bigint;
+BEGIN
+ IF v_actor IS NULL OR p_org IS NULL OR p_group IS NULL OR p_request IS NULL OR nullif(btrim(p_reason),'') IS NULL OR length(p_reason)>4000
+ OR p_action IS NULL OR p_action NOT IN ('add_user','remove_user','grant_role','revoke_role') THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+ -- 29.7B2C: do not run security mutations against a transaction-old snapshot.
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||p_org::text,0));
+ PERFORM pg_advisory_xact_lock(hashtextextended('cti.iam.group:'||p_group::text,0));
+ IF cti.v2_has_permission(v_actor,p_org,'tenant.group.manage.basic') IS DISTINCT FROM TRUE
+ OR NOT EXISTS(SELECT 1 FROM cti.v2_groups WHERE id=p_group AND organization_id=p_org AND enabled)
+ OR EXISTS(SELECT 1 FROM cti.v2_authorized_members WHERE member_kind='group' AND member_id=p_group)
+ OR EXISTS(SELECT 1 FROM cti.v2_group_roles WHERE group_id=p_group AND NOT cti.v2_is_basic_role(role_id)) THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+ IF p_action IN ('add_user','remove_user') THEN
+  IF p_user IS NULL OR p_role IS NOT NULL OR p_user=v_actor THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+  IF p_action='add_user' THEN
+   IF cti.v2_has_membership(p_user,p_org) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+   INSERT INTO cti.v2_group_users(group_id,organization_id,user_id) VALUES(p_group,p_org,p_user) ON CONFLICT DO NOTHING;
+  ELSE
+   DELETE FROM cti.v2_group_users WHERE group_id=p_group AND organization_id=p_org AND user_id=p_user;
+  END IF;
+ ELSE
+  IF p_user IS NOT NULL OR p_role IS NULL THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+  SELECT id INTO v_rid FROM cti.roles WHERE name=p_role;
+  IF NOT FOUND OR cti.v2_is_basic_role(v_rid) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+  IF p_action='grant_role' THEN
+   IF EXISTS(SELECT 1 FROM cti.v2_group_users WHERE group_id=p_group AND user_id=v_actor) THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+   INSERT INTO cti.v2_group_roles(group_id,role_id) VALUES(p_group,v_rid) ON CONFLICT DO NOTHING;
+  ELSE
+   DELETE FROM cti.v2_group_roles WHERE group_id=p_group AND role_id=v_rid;
+  END IF;
+ END IF;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Group denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'iam.group.'||p_action,'group',p_group::text,'success',p_request,jsonb_build_object('reason',p_reason,'user_id',p_user,'role',p_role,'role_id',v_rid));
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_grant_basic_role(p_org bigint,p_user bigint,p_role text,p_reason text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id(); v_role bigint; v_codes text[]; v_expected text[];
+BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' OR p_org IS NULL THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED and organization required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||p_org::text,0));
+ IF v_actor IS NULL OR p_org IS NULL OR p_user IS NULL OR p_user=v_actor OR p_role IS NULL OR p_request IS NULL
+ OR nullif(btrim(p_reason),'') IS NULL OR length(p_reason)>4000
+ OR cti.v2_has_permission(v_actor,p_org,'tenant.role.assign.basic') IS DISTINCT FROM TRUE
+ OR cti.v2_has_membership(p_user,p_org) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ CASE p_role WHEN 'CTI v2 Viewer' THEN v_expected:=ARRAY['stix.object.read'];
+ WHEN 'CTI v2 Analyst' THEN v_expected:=ARRAY['source.document.read','stix.object.read','taxii.collection.read'];
+ ELSE RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END CASE;
+ SELECT id INTO v_role FROM cti.roles WHERE name=p_role;
+ IF NOT FOUND THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ SELECT array_agg(p.code ORDER BY p.code COLLATE "C") INTO v_codes FROM cti.role_permissions rp JOIN cti.permissions p ON p.id=rp.permission_id WHERE rp.role_id=v_role;
+ IF v_codes IS DISTINCT FROM v_expected THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.v2_org_user_roles(user_id,organization_id,role_id) VALUES(p_user,p_org,v_role) ON CONFLICT DO NOTHING;
+ IF NOT FOUND THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'iam.role.grant','user',p_user::text,'success',p_request,jsonb_build_object('role',p_role,'role_id',v_role,'reason',p_reason));
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_revoke_basic_role(p_org bigint,p_user bigint,p_role text,p_reason text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id(); v_role bigint;
+BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' OR p_org IS NULL THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED and organization required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||p_org::text,0));
+ IF v_actor IS NULL OR p_org IS NULL OR p_user IS NULL OR p_user=v_actor OR p_role IS NULL OR p_request IS NULL
+ OR nullif(btrim(p_reason),'') IS NULL OR length(p_reason)>4000
+ OR p_role NOT IN ('CTI v2 Viewer','CTI v2 Analyst')
+ OR cti.v2_has_permission(v_actor,p_org,'tenant.role.assign.basic') IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ SELECT id INTO v_role FROM cti.roles WHERE name=p_role;
+ IF NOT FOUND THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ DELETE FROM cti.v2_org_user_roles WHERE user_id=p_user AND organization_id=p_org AND role_id=v_role;
+ IF NOT FOUND THEN RAISE EXCEPTION 'IAM role denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'iam.role.revoke','user',p_user::text,'success',p_request,jsonb_build_object('role',p_role,'role_id',v_role,'reason',p_reason));
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_grant_marking_clearance(p_org bigint,p_user bigint,p_marking text,p_expires timestamptz,p_evidence text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id(); v_now timestamptz:=clock_timestamp();
+BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' OR p_org IS NULL THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED and organization required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||p_org::text,0));
+ IF v_actor IS NULL OR p_org IS NULL OR p_user IS NULL OR p_user=v_actor OR p_marking IS NULL OR p_request IS NULL
+ OR p_expires IS NULL OR p_expires<=v_now OR p_expires>v_now+interval '30 days'
+ OR nullif(btrim(p_evidence),'') IS NULL OR length(p_evidence)>4000
+ OR cti.v2_has_permission(v_actor,p_org,'marking.clearance.manage') IS DISTINCT FROM TRUE
+ OR cti.v2_has_permission(p_user,p_org,'stix.object.read') IS DISTINCT FROM TRUE
+ OR NOT EXISTS(SELECT 1 FROM cti.marking_share_rules WHERE marking_ref=p_marking AND marking_kind='tlp'
+  AND tlp_label IN ('TLP:AMBER','TLP:AMBER+STRICT') AND cross_org_allowed IS FALSE
+  AND reviewed_by_user_id IS NOT NULL AND reviewed_at IS NOT NULL) THEN
+  RAISE EXCEPTION 'Marking clearance denied' USING ERRCODE='42501';
+ END IF;
+ INSERT INTO cti.v2_marking_clearances(user_id,organization_id,marking_ref,expires_at) VALUES(p_user,p_org,p_marking,p_expires)
+ ON CONFLICT(user_id,organization_id,marking_ref) DO UPDATE SET expires_at=excluded.expires_at;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'marking.clearance.grant','user',p_user::text,'success',p_request,jsonb_build_object('marking_ref',p_marking,'expires_at',p_expires,'review_evidence',p_evidence));
+END $fn$;
+
+CREATE OR REPLACE FUNCTION cti.v2_revoke_marking_clearance(p_org bigint,p_user bigint,p_marking text,p_reason text,p_request uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,cti,pg_temp AS $fn$
+DECLARE v_actor bigint:=cti.v2_actor_id();
+BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' OR p_org IS NULL THEN
+  RAISE EXCEPTION 'IAM denied: READ COMMITTED and organization required' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock_shared(hashtextextended('cti.iam.org:'||p_org::text,0));
+ IF v_actor IS NULL OR p_org IS NULL OR p_user IS NULL OR p_marking IS NULL OR p_request IS NULL
+ OR nullif(btrim(p_reason),'') IS NULL OR length(p_reason)>4000
+ OR cti.v2_has_permission(v_actor,p_org,'marking.clearance.manage') IS DISTINCT FROM TRUE THEN
+  RAISE EXCEPTION 'Marking clearance denied' USING ERRCODE='42501';
+ END IF;
+ DELETE FROM cti.v2_marking_clearances WHERE user_id=p_user AND organization_id=p_org AND marking_ref=p_marking;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Marking clearance denied' USING ERRCODE='42501'; END IF;
+ INSERT INTO cti.audit_logs(actor_user_id,organization_id,action,target_type,target_id,event_status,request_id,metadata)
+ VALUES(v_actor,p_org,'marking.clearance.revoke','user',p_user::text,'success',p_request,jsonb_build_object('marking_ref',p_marking,'reason',p_reason));
+END $fn$;

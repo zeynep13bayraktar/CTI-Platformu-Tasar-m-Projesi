@@ -1,0 +1,42 @@
+# Python / IDE
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.vscode/
+.idea/
+# Local execution and collected evidence
+**/reports/
+**/state/
+**/snapshots/
+**/evidence/
+**/spool/
+**/*Yedegi*/
+**/*Yedekler*/
+**/*_envanter*.json
+**/pg_hba*.conf
+**/pg_ident*.conf
+*.backup
+*.dump
+*.sqlite*
+*.db
+*.bin
+*.lock
+*.log
+*.zip
+# Credentials and environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*pgpass*
+*secret*
+*vault*.json
+# OS
+.DS_Store
+Thumbs.db

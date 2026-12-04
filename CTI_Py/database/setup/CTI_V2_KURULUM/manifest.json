@@ -1,0 +1,148 @@
+{
+  "purpose": "test reference only; not deployable",
+  "permanent_candidate_order": [
+    {
+      "order": 1,
+      "filename": "28_v2_yetki_migrasyonu_TEST.sql",
+      "sha256": "64246faf17e3079600f52c3afccbaeb8f1700c35c0fca4a28d8988dd4e2fa452"
+    },
+    {
+      "order": 2,
+      "filename": "29_1_paylasim_rpc_TEST.sql",
+      "sha256": "0918eb05dd2b8b6307aaf10c2a6ca926620ad645f6ac79327430dd4d5d6e0996"
+    },
+    {
+      "order": 3,
+      "filename": "29_2_ortak_istihbarat_rpc_TEST.sql",
+      "sha256": "23321eeac6f39bcbe10d544d6e3ac6c4dd5689d8a5d6d88c676c5402eb3f06c1"
+    },
+    {
+      "order": 4,
+      "filename": "29_3_authorized_members_rpc_TEST.sql",
+      "sha256": "382abc8d0b8206470b7550cb71adfe6fd8557627630fd1a9595e975dc91d50a8"
+    },
+    {
+      "order": 5,
+      "filename": "29_4_marking_rpc_TEST.sql",
+      "sha256": "cb09881c369b74c266e16ab63f3c4545fc34e01083b8896af2f3b10944fa4412"
+    },
+    {
+      "order": 6,
+      "filename": "29_5a_iam_rpc_TEST.sql",
+      "sha256": "5e2745d0cae04781438ef435ae7fecbb4ba77a0b5831276cfbfe3437ab574daf"
+    },
+    {
+      "order": 7,
+      "filename": "29_5b_iam_members_groups_rpc_TEST.sql",
+      "sha256": "830ba163cce49acd7b81ef359ab035995e9179086bd77766d40ba33d88649b98"
+    },
+    {
+      "order": 8,
+      "filename": "29_6_taxii_rpc_TEST.sql",
+      "sha256": "d1dc3d70a77b26e204e02743b87f6f24567ee8ffb3713a490a9411d9595aa321"
+    },
+    {
+      "order": 9,
+      "filename": "29_7b2d_group_revision_lock_TEST.sql",
+      "sha256": "e021f7cea19acd51e3188c245c83f3e60d3e9b1a8de4a25cd3783b9bc289ad46"
+    },
+    {
+      "order": 10,
+      "filename": "29_8a_foreign_group_consent_TEST.sql",
+      "sha256": "c037edcd3c1f380e19866dba689662f7bb0dc8550e0881e17cd428edd54e1dbb"
+    },
+    {
+      "order": 11,
+      "filename": "29_9b_account_lifecycle_TEST.sql",
+      "sha256": "1ff7c6099c50663a5d18c5bdb43cb45228148d1c8c265882b0295a171a5e6f2f"
+    },
+    {
+      "order": 12,
+      "filename": "29_9c_custom_role_catalog_TEST.sql",
+      "sha256": "4be7b2459e6c115267cba22416f60bb35b7b91e1017897ee98b2b102037ffddc"
+    },
+    {
+      "order": 13,
+      "filename": "29_10b_privileged_roles_TEST.sql",
+      "sha256": "ab6a9eea4998a7f000ccfb79882eebfdf4e3ab8085b88860467b3db66ccfe01a"
+    },
+    {
+      "order": 14,
+      "filename": "29_10c_strict_baseline_TEST.sql",
+      "sha256": "be6d091028ae7d1045009052aaa02e4486d4b54c9831f4484d39e55dee4428d4"
+    },
+    {
+      "order": 15,
+      "filename": "29_10d_authority_lifetime_TEST.sql",
+      "sha256": "fae8df864ea576324af267399eae27468b61659a98b2bac7a03e0ae9dee850f1"
+    },
+    {
+      "order": 16,
+      "filename": "29_10e_authority_governance_TEST.sql",
+      "sha256": "30f6a3170370812ccea0493082dd8f23cdcdbe69e05bb091c46e4aeed2447169"
+    },
+    {
+      "order": 17,
+      "filename": "29_10f_root_ledger_TEST.sql",
+      "sha256": "18b7159404506944f01f24b642d0628985cb4cb2b5041140e64a42e62c0d8a08"
+    },
+    {
+      "order": 18,
+      "filename": "29_10g_legacy_retirement_TEST.sql",
+      "sha256": "21ee6cbcd029827174a3a073d53f7fa1ac817d3e49f80c413a08e87ff1a10513"
+    },
+    {
+      "order": 19,
+      "filename": "29_10h_operator_registry_TEST.sql",
+      "sha256": "162c9db2141273bd18cea148087fd25e78f893f604e59f0485fd61c2f50aeb1d"
+    },
+    {
+      "order": 20,
+      "filename": "29_11a_read_isolation_TEST.sql",
+      "sha256": "3240edd231f12a27c2c1073928f1dbdde3044137bbdb2b4b959a601a1633a997"
+    },
+    {
+      "order": 21,
+      "filename": "29_11b_binding_lifecycle_TEST.sql",
+      "sha256": "a02b34a891bbf659cbc355d513d55760029dcca7c07a3b7ce812356374d5ff84"
+    },
+    {
+      "order": 22,
+      "filename": "29_11d_failure_audit_TEST.sql",
+      "sha256": "3ca678d64d8dc10cd97478baf3f74fb4d1b4e0f922e3f09bc5edf8af4406f1f2"
+    }
+  ],
+  "regression_controls": 1214,
+  "packages": [
+    {
+      "filename": "CTI_OpenCTI_v2_Ilk_Migrasyon_TEST_Paketi_DUZELTILMIS.zip",
+      "sha256": "788f1e788a1c6a7329f0dcc3781a7b59a793e9b1eeab0fa4aa8f5efef12236b6"
+    },
+    {
+      "filename": "CTI_v2_29_12D_Yonetim_Regresyon_TEST.zip",
+      "sha256": "9c35ebf3f2b39a67409b0e5836253c657a2092e1316ddcfb149098e0797ac3c2"
+    }
+  ],
+  "logs": [
+    {
+      "suite": "29_12A",
+      "checks": 228,
+      "sha256": "cc4200969ed5e0baf0ea8703579557ef3ab57f37e285eca5f9bbacbd3c5bf6d1"
+    },
+    {
+      "suite": "29_12B",
+      "checks": 477,
+      "sha256": "a637db764391dccb185e3a3fd9d6802db558867b148091b18be91c190b58f1e6"
+    },
+    {
+      "suite": "29_12C",
+      "checks": 273,
+      "sha256": "3c6de1f4f63d6ae4b1616edbae59d49056b9ad1895bc6d0177e74aa4e74bdc6f"
+    },
+    {
+      "suite": "29_12D",
+      "checks": 236,
+      "sha256": "ac671cffeec904167300a1dd20ac3b5e6ea2e5b0941ad7912f090f6948b493ac"
+    }
+  ]
+}

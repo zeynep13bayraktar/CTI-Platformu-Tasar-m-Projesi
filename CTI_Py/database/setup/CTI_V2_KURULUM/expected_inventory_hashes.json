@@ -1,0 +1,20 @@
+{
+  "veritabani": "60561ca7e28c3e7ba46116e81bc199e4bda0c1c4dc20b28f4ab856e04021e9ea",
+  "tablolar": "8cc27066789ab803bb71baacbccf07f06b17de163ed8504a2064565cab9bfee2",
+  "sutunlar": "a1e2423098a93760b59c8848190afcb06b9e7e2f468a63d79f9df801fbd5f3b4",
+  "kisitlamalar": "3104b7758eb7d10637228a1af2c33d3ccca059542a1e2dec3337d4f2443efe1e",
+  "rls_politikalari": "4a2036a03cd4789292020a0211dea6e5ed78edc0e642f6fd436273ed0a655baa",
+  "fonksiyonlar": "06342c860971c4f1ab9f9915a4165f4888c7e992f2142968a8415fc4623017db",
+  "viewlar": "7695760fa9a4da0a43b08e6e910b919de5f04f2440295b3f4c4b91e60aef386d",
+  "triggerlar": "0b3df4cf1cf063134d9ab6019cdab6ef18bcd49f038de0db663763eb8728614e",
+  "indeksler": "c5d1d6126b7a6ce02a2ea8bca71ba952c6936696b5232f07f9258adb66e95ae2",
+  "roller": "8398cc3283805d142404d9fd4ddeedbc7ff24d3a736bf66b6488342d1ef3365e",
+  "rol_uyelikleri": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "tablo_yetkileri": "76c5f69f248a021f3419d499fea53ecfd08ba66919dca3be41cfbd524c261a03",
+  "fonksiyon_yetkileri": "a6e12226dd748fe706fd69c2cb545b543523da43b93d01db1e725992c6fc42d6",
+  "nesne_gorunurluk_sayilari": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "kurum_sayilari": "3c96489511cc382f08473debe7a703dfdf0fe575ef1b1cdb191a4a40ec16cc77",
+  "kaynak_sayilari": "367d3d2d8ebbc99926bd1674c11429c52ff900c94ce99bdc42576e40e4cbf3d6",
+  "aktif_tenant_eslemesi_sayisi": "46570370fc454f56ea32c032b60677f5759cd38c17596b4accbca4babaef0483",
+  "sahipsiz_stix_surum_sayisi": "e37159dee2c81d81507efa70c7d715c0f99f8067f24feaa5926a8ec8467920a1"
+}

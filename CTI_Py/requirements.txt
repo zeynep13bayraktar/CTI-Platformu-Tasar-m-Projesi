@@ -1,0 +1,4 @@
+# Versions observed in the uploaded Python environment; not a resolved lock file.
+psycopg[binary]==3.3.9
+stix2-validator==3.3.2
+jsonschema==4.26.0
