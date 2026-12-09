@@ -1,0 +1,9 @@
+.cti-workspace [hidden] { display: none !important; }
+.cti-workspace[data-density="compact"] .cti-content { padding: 0.75rem; }
+.cti-workspace[data-density="compact"] .cti-content > :not(:last-child) { margin-block-end: 0.75rem; }
+.cti-workspace[data-density="compact"] .cti-nav button { padding-block: 0.3rem; }
+.cti-workspace :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+.cti-workspace[data-reduced-motion="true"] *, .cti-workspace[data-reduced-motion="true"] *::before, .cti-workspace[data-reduced-motion="true"] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: reduce) {
+  .cti-workspace *, .cti-workspace *::before, .cti-workspace *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
