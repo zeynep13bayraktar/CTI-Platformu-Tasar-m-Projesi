@@ -1,0 +1,238 @@
+{
+  "source": "MITRE ATT&CK TAXII",
+  "url": "https://attack-taxii.mitre.org/api/v21/collections/x-mitre-collection--1f5f1533-f617-4ca8-9ab4-6a02367fa019/objects/?limit=25",
+  "retrieved_at": "2026-12-03T02:43:45.525275+00:00",
+  "raw_sha256": "8faea5315cdc6063e482dcc05a5ec74a1c06687ce00af1258ae724a45b7ea359",
+  "count": 25,
+  "valid": 25,
+  "more": true,
+  "scope": "one bounded page only",
+  "redistribution_allowed": false,
+  "results": [
+    {
+      "file": "object_000.json",
+      "id": "course-of-action--0bc3ce00-83bc-4a92-a042-79ffbc6af259",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "99254f280b7be001621b29ebd1284cd9526fc941be4250064ad3f99d090a9668",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_001.json",
+      "id": "course-of-action--16a8ac85-a06f-460f-ad22-910167bd7332",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "e8f9bdbcf6f3962a52eb4e561a947f573e049399a912f889458a5b1304f3f067",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_002.json",
+      "id": "course-of-action--160af6af-e733-4b6a-a04a-71c620ac0930",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "a67b1e513cb7ed72be20b07047852284fbc21a95b0a32e7abda62212ae7e0bd3",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_003.json",
+      "id": "course-of-action--159b4ee4-8fa1-44a5-b095-2973f3c7e25e",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "fceddba8e6955a5b3dbf5a3ff34a8e60668c91bc692f97f6a09bd19e975c676a",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_004.json",
+      "id": "course-of-action--15437c6d-b998-4a36-be41-4ace3d54d266",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "1478b55e320a2eb6ff5935fd018c8bd4e5046f8ee181bafe2fbb0aca0906ffd2",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_005.json",
+      "id": "course-of-action--14b63e6b-7531-4476-9e60-02cc5db48b62",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "0f70b3656fb9d2f93c811fcd40398b1107771284fbc5def7f4e9f26d3482cd20",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_006.json",
+      "id": "course-of-action--13cad982-35e3-4340-9095-7124b653df4b",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "16255635585663c18810089d81582f75e55b766a51f7cc76ca0592bc7ec5b49f",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_007.json",
+      "id": "course-of-action--12cba7de-0a22-4a56-b51e-c514c67c3b43",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "c718ce071e2114d890662c18c4281a478f72f978b4e0245d9cafff96dd0229e5",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_008.json",
+      "id": "course-of-action--12c13879-b7bd-4bc5-8def-aacec386d432",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "47cf29c58a19bd6460833584bd1e4a470dda3f77686c8765336e379f6dddcbe4",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_009.json",
+      "id": "course-of-action--12241367-a8b7-49b4-b86e-2236901ba50c",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "a9dc9a72e7ccd57b79cdc4ee0e05875e44dbe3344ef826df600c675684363a4e",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_010.json",
+      "id": "course-of-action--121b2863-5b97-4538-acb3-f8aae070ec13",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "826425f863829252de3d10a74766dd60ccfc826586452c3c16c7b36bc237888a",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_011.json",
+      "id": "course-of-action--10571bf2-8073-4edf-a71c-23bad225532e",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "24cd65131a4cc400f876a415040311cc2d7491b110c811d57bac55878d38bcbf",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_012.json",
+      "id": "course-of-action--1022138b-497c-40e6-b53a-13351cbd4090",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "f492c3f5341f15bd1ad187b76c86fedc70b8e7ea8f3f14210fcff1f34dcbf25d",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_013.json",
+      "id": "course-of-action--16dd03c6-0dfb-4d77-89cd-9ff3ee6e533d",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "b4ad65f1d02cc67db819e665b497910f4aa39aa4963c4750018b07df9248af47",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_014.json",
+      "id": "course-of-action--0b3ee33e-430b-476f-9525-72d120c90f8d",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "f72b1689aea681a3a4d7dbc573ac8588f0ce3392b695ad57e30060d86c7eb94a",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_015.json",
+      "id": "course-of-action--08e02f67-ea09-4f77-a70b-414963c29fc2",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "13e3be9ee131509f02dfdf8d2ade1ae61817757e62523857f4051e1c772eddab",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_016.json",
+      "id": "course-of-action--073cc04d-ac46-4f5a-85d7-83a91ecd6a19",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "3e6dca4090153037ca3fdb5e6af0735171304bfa6d8d9acd34935c23da36b16c",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_017.json",
+      "id": "course-of-action--06824aa2-94a5-474c-97f6-57c2e983d885",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "c15ba689c2df89826c30775b00ff346a445e9b6e7ea7c1981e79f021b15fbfa5",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_018.json",
+      "id": "course-of-action--0640214c-95af-4c04-a574-2a1ba6dda00b",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "b08354dafdf8e0973881cd0316e1a4d86e4e23347f2e25b767029cdccf2e74ec",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_019.json",
+      "id": "course-of-action--06160d81-62be-46e5-aa37-4b9c645ffa31",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "510777fa5b2d96b01b7d21b22f5cd63754846a16a86a65f69794b955549c07de",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_020.json",
+      "id": "course-of-action--0472af99-f25c-4abe-9fce-010fa3450e72",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "e92ea858ba7d7d3e62fca7e365ceb9eee73688b074db4bae1106a1ca986da70d",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_021.json",
+      "id": "course-of-action--03c0c586-50ed-45a7-95f4-f496d7eb5330",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "8ea14590957980e5159926635e2539a44160fe942a22082343785abf8d4d69cc",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_022.json",
+      "id": "course-of-action--02f0f92a-0a51-4c94-9bda-6437b9a93f22",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "130ac1580f0584a9aaabc526ae5a84591ba7cdacdb7672297907ab526a2ff3e0",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_023.json",
+      "id": "course-of-action--00d7d21b-69d6-4797-88a2-c86f3fc97651",
+      "type": "course-of-action",
+      "valid": true,
+      "sha256": "5aed163afc38f2fff1c0a35279d74d0bd2c376a95797beeb4429df48d23e7442",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "file": "object_024.json",
+      "id": "campaign--f9cc545e-b0ef-4b92-8884-a3a4427609f6",
+      "type": "campaign",
+      "valid": true,
+      "sha256": "b1a7ddeb1050ca55547e1604c4613bba8c4520df0c07244f90507b9489ad2d30",
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}

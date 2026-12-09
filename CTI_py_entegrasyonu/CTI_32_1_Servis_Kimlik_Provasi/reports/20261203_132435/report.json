@@ -1,0 +1,31 @@
+{
+  "status": "isolated_real_service_login_verified",
+  "live_writes": false,
+  "page_sha256": "b34e66e07b5a940a7daeee01885bee6d9d529ef6a83f9bfe84369da2cd25f422",
+  "exercise": {
+    "validated": {
+      "validated": 100
+    },
+    "imported": {
+      "imported": 100
+    },
+    "audit": [
+      [
+        "collect",
+        "cti_fixture_collector_login",
+        1
+      ],
+      [
+        "import",
+        "cti_fixture_importer_login",
+        200
+      ],
+      [
+        "validate",
+        "cti_fixture_validator_login",
+        200
+      ]
+    ]
+  },
+  "cleanup": true
+}

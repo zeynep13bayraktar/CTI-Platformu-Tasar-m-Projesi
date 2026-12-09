@@ -1,0 +1,49 @@
+{
+  "release": "20.1",
+  "repository": "mitre-attack/attack-stix-data",
+  "commit": "a8db2f52eb933c9c99060c123e088b3326d3a607",
+  "commit_response": {
+    "url": "https://api.github.com/repos/mitre-attack/attack-stix-data/commits/master",
+    "retrieved_at": "2026-12-03T07:25:22.898435+00:00",
+    "sha256": "ff95bc61668c7a918e2ac5b0ef6a6b4a7d518d56cc143da762975ab015d21e58",
+    "bytes": 44652,
+    "content_type": "application/json; charset=utf-8",
+    "etag": "W/\"99bcdc667f23e4ff49446885291880d1e36a2bc7d1f411fb2df43c1450334ab0\""
+  },
+  "files": {
+    "LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/a8db2f52eb933c9c99060c123e088b3326d3a607/LICENSE.txt",
+      "retrieved_at": "2026-12-03T07:27:49.443572+00:00",
+      "sha256": "738144f7fb054722a4ef9d3367c51710341dc12fc574c6ac3a41daaaecd8bf5e",
+      "bytes": 1354,
+      "content_type": "text/plain; charset=utf-8",
+      "etag": "\"9266b667a1701189e4105075de02197a0bed472c33ccfb58c2225380789b354d\""
+    },
+    "enterprise-attack.json": {
+      "url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/a8db2f52eb933c9c99060c123e088b3326d3a607/enterprise-attack/enterprise-attack-20.1.json",
+      "retrieved_at": "2026-12-03T07:28:09.761074+00:00",
+      "sha256": "539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5",
+      "bytes": 55277605,
+      "content_type": "text/plain; charset=utf-8",
+      "etag": "\"9eb5e2b99191577f88d02dcda4020579d391941fe1d4807b25ad912dd8a13cc1\""
+    },
+    "mobile-attack.json": {
+      "url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/a8db2f52eb933c9c99060c123e088b3326d3a607/mobile-attack/mobile-attack-20.1.json",
+      "retrieved_at": "2026-12-03T07:28:13.542134+00:00",
+      "sha256": "632e2ec40848394f9873a7a3485fc32f92b861a4e7271f7e88e0cb02f11bb6af",
+      "bytes": 6144331,
+      "content_type": "text/plain; charset=utf-8",
+      "etag": "\"d72c645aebd4d846ba4a823f049384753cba4180a2a69d5c45534419005c994c\""
+    },
+    "ics-attack.json": {
+      "url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/a8db2f52eb933c9c99060c123e088b3326d3a607/ics-attack/ics-attack-20.1.json",
+      "retrieved_at": "2026-12-03T07:28:15.366709+00:00",
+      "sha256": "3f6448369f9135ade84ff6437479441530d0b262f910dca991879a7146b524ff",
+      "bytes": 5291092,
+      "content_type": "text/plain; charset=utf-8",
+      "etag": "\"be8b3bcf827d26e32fe71d87421eb943c15412d0907f432b4253d64d639f26d4\""
+    }
+  },
+  "publication_allowed": false,
+  "license_review": "pending"
+}

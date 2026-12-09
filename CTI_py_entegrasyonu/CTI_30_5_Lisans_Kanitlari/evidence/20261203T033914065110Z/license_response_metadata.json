@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/LICENSE.txt",
+  "content_type": "text/plain; charset=utf-8",
+  "content_encoding": "identity",
+  "bytes": 1354,
+  "sha256": "738144f7fb054722a4ef9d3367c51710341dc12fc574c6ac3a41daaaecd8bf5e",
+  "retrieved_at": "2026-12-03T03:39:14.373954+00:00"
+}

@@ -1,0 +1,1 @@
+31.8: ana DB salt okunur; tam yedek ve ayri 55432 PostgreSQL kopyasi. 31.7 raporu ve 30.7 spool gereklidir. 6 SQL adayi birebir. 100 mevcut nesne duplicate, 1 sentetik yeni, 1 gecersiz. Ana DB ve kaynaklar degismez. Yedegi saklayin. PostgreSQL parola sadece terminale. pgAdmin kapali olsun.

@@ -1,0 +1,116 @@
+{
+  "release": "20.1",
+  "commit": "a8db2f52eb933c9c99060c123e088b3326d3a607",
+  "validator_version": "3.3.2",
+  "taxii": {
+    "pages": 256,
+    "received": 25600,
+    "unique": 25600,
+    "complete": false
+  },
+  "domains": {
+    "enterprise-attack": {
+      "bundle_id": "bundle--334dd54f-ac9f-4990-9d9e-e51ecfff5430",
+      "occurrences": 26699,
+      "unique": 26699,
+      "valid_unique": 26699,
+      "invalid_occurrences": 0,
+      "warning_occurrences": 0,
+      "new_validation_checks": 26699,
+      "reused_checks": 0,
+      "types": {
+        "x-mitre-collection": 1,
+        "campaign": 57,
+        "course-of-action": 268,
+        "intrusion-set": 193,
+        "malware": 750,
+        "tool": 95,
+        "attack-pattern": 867,
+        "x-mitre-matrix": 1,
+        "x-mitre-tactic": 15,
+        "x-mitre-analytic": 1773,
+        "x-mitre-data-component": 109,
+        "x-mitre-data-source": 38,
+        "x-mitre-detection-strategy": 708,
+        "relationship": 21822,
+        "identity": 1,
+        "marking-definition": 1
+      }
+    },
+    "mobile-attack": {
+      "bundle_id": "bundle--5c356518-53ac-4943-bb48-eb34f30557d5",
+      "occurrences": 2706,
+      "unique": 2706,
+      "valid_unique": 2706,
+      "invalid_occurrences": 0,
+      "warning_occurrences": 0,
+      "new_validation_checks": 2644,
+      "reused_checks": 62,
+      "types": {
+        "x-mitre-collection": 1,
+        "campaign": 3,
+        "course-of-action": 15,
+        "intrusion-set": 22,
+        "malware": 128,
+        "tool": 2,
+        "attack-pattern": 190,
+        "x-mitre-matrix": 2,
+        "x-mitre-tactic": 14,
+        "x-mitre-analytic": 213,
+        "x-mitre-data-component": 29,
+        "x-mitre-data-source": 6,
+        "x-mitre-detection-strategy": 125,
+        "relationship": 1954,
+        "identity": 1,
+        "marking-definition": 1
+      }
+    },
+    "ics-attack": {
+      "bundle_id": "bundle--a517e560-b952-4957-9518-ab816ca0003a",
+      "occurrences": 2570,
+      "unique": 2570,
+      "valid_unique": 2570,
+      "invalid_occurrences": 0,
+      "warning_occurrences": 0,
+      "new_validation_checks": 2453,
+      "reused_checks": 117,
+      "types": {
+        "x-mitre-collection": 1,
+        "campaign": 11,
+        "course-of-action": 53,
+        "intrusion-set": 16,
+        "malware": 32,
+        "attack-pattern": 127,
+        "x-mitre-asset": 18,
+        "x-mitre-matrix": 1,
+        "x-mitre-tactic": 12,
+        "x-mitre-analytic": 302,
+        "x-mitre-data-component": 40,
+        "x-mitre-data-source": 17,
+        "x-mitre-detection-strategy": 106,
+        "relationship": 1832,
+        "identity": 1,
+        "marking-definition": 1
+      }
+    }
+  },
+  "bundle_unique": 31796,
+  "bundle_valid_unique": 31796,
+  "bundle_invalid_unique": 0,
+  "bundle_warning_unique": 0,
+  "bundle_vs_taxii": {
+    "exact_content": 25600,
+    "new_id": 6196
+  },
+  "taxii_only": 0,
+  "union_unique_content": 31796,
+  "version_conflict_candidate_keys": 0,
+  "status": "comparison_complete_not_imported",
+  "publication_allowed": false,
+  "limits": [
+    "TAXII scan may be incomplete and is not a snapshot",
+    "Same version different content is a candidate, not adjudicated",
+    "Other version does not imply newer",
+    "Validation is not truth or license approval"
+  ]
+}

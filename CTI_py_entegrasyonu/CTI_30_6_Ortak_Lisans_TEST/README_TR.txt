@@ -1,0 +1,8 @@
+CTI 30.6 – ORTAK LISANS / YALNIZCA IZOLASYONLU TEST ADAYI
+Bu bir canli kurulum paketi degildir. Ana veritabaninda 51 tablo ve 25 private nesne korunur.
+Gereksinim: onceki 43 tablolu cti_platformu_v2_test_20261202_230037 (5432), PostgreSQL 18 araclari ve psycopg. Kaynak salt okunur. 55432 portunda gecici ayri PostgreSQL kumesi olusturulur. 21 onceki migrasyon + 30.6 adayi sadece orada uygulanir.
+Komut: .\.venv\Scripts\python.exe .\CTI_30_6_Ortak_Lisans_TEST\cti_30_6_test.py
+Aday: platform sahipligi isareti, tek yeni lisans inceleme sicili, yayin onayinin inceleme UUID'sine baglanmasi, kaynak kimligi/lisans degisince otomatik iptal. Normal musteri ortak yayinlama yolu eski kurallarini korur. TAXII ve harici marking fonksiyonlari degismez. Yeni adapter sadece dogrulanmis TAXII envelope ve incelenmis statement marking (granular marking yok) icin tasarlanmistir.
+Testler: eski ortak yayinlama regresyonu ve yeni sentetik pozitif/negatif kontroller. SQL gercek PostgreSQL uzerinde bu paketle henuz calistirilmadi. Python syntax/ZIP kontrolleri gercek DB testi degildir.
+Acik kosullar: gercek lisans inceleyicisi ve kimlik/rol kurulumunun yetkili ve denetlenebilir akisi, lisans ve marking kanitlarinin kullaniciya her kopyada sunulmasi, guvenli veri toplama servisi, performans ve eszamanlilik, eski 1214 kontrolun tamamini yeniden calistirma, canli verinin izole kopyasinda kurulum provasi. Kaynak incelemesi su an yalnizca sentetik DBA fixture ile yapilir. Gercek MITRE lisansina onay verilmez. Musteri eski ortak yayinlama akisi yeni sicile baglanmamistir. Kaynakta degisen diger provenance/marking durumlarinin geri alinmasi veya yaristaki snapshot etkileri ayrica incelenmelidir.
+Hata durumunda terminal ciktisini paylas; canli veritabanina SQL uygulama.

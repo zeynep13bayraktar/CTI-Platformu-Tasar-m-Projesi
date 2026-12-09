@@ -1,0 +1,12 @@
+{
+  "windows": 2,
+  "partial_windows": 0,
+  "received_occurrences": 0,
+  "review_pages": 0,
+  "ready_pages": 0,
+  "receipts": 0,
+  "applied_watermark": null,
+  "publication_allowed": false,
+  "source_activation_attempted": false,
+  "status": "bridge_no_pending_pages_verified"
+}

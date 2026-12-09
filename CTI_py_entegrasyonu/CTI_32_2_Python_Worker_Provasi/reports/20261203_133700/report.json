@@ -1,0 +1,28 @@
+{
+  "status": "isolated_python_workers_verified",
+  "live_writes": false,
+  "page_sha256": "b34e66e07b5a940a7daeee01885bee6d9d529ef6a83f9bfe84369da2cd25f422",
+  "exercise": {
+    "validated": 100,
+    "rejected": 1,
+    "imported": 100,
+    "audit": [
+      [
+        "collect",
+        "cti_fixture_collector_login",
+        3
+      ],
+      [
+        "import",
+        "cti_fixture_importer_login",
+        200
+      ],
+      [
+        "validate",
+        "cti_fixture_validator_login",
+        202
+      ]
+    ]
+  },
+  "cleanup": true
+}

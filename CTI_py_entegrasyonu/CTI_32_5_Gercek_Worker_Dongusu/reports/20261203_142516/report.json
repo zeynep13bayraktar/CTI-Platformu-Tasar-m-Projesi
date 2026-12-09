@@ -1,0 +1,26 @@
+{
+  "status": "local_32_5_network_worker_pilot_verified",
+  "source_activation_attempted": true,
+  "publication_allowed": false,
+  "page_sha256": "b34e66e07b5a940a7daeee01885bee6d9d529ef6a83f9bfe84369da2cd25f422",
+  "page_count": 100,
+  "backup_sha256": "24165238ba6207f8a340ba1a087dd5a0bf29616bdd293a7a56afe38aae92d63f",
+  "document_id": 5,
+  "run_id": 5,
+  "validation": {
+    "status": "item_budget",
+    "processed": 100,
+    "counts": {
+      "validated": 100
+    }
+  },
+  "import": {
+    "status": "item_budget",
+    "processed": 100,
+    "counts": {
+      "duplicate": 100
+    }
+  },
+  "audit_events": 401,
+  "source_disabled_verified": true
+}

@@ -1,0 +1,12 @@
+{
+  "status": "isolated_cve_source_model_verified",
+  "live_writes": false,
+  "migration_sha256": "7b11608fccb772f7d1485dc35aef0e6786ca7d40d12b290d7e09e09db0f463ec",
+  "exercise": {
+    "records": 1810,
+    "tables": 56,
+    "synthetic_nvd_rolled_back": true,
+    "publication_allowed": false
+  },
+  "cleanup": true
+}

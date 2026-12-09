@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "url": "https://attack.mitre.org/resources/terms-of-use/",
+  "content_type": "text/html; charset=utf-8",
+  "content_encoding": "identity",
+  "charset": "utf-8",
+  "bytes": 89,
+  "sha256": "e7fd6354792416437ae0fecb2a54a5d60ec7ab78db64fb39fa4adca1b01b8f73"
+}

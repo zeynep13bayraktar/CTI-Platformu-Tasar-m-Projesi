@@ -1,0 +1,4 @@
+# CTI service TCP boundary; must precede broad rules
+host cti_platformu_vt cti_collector_login,cti_validator_login,cti_importer_login 127.0.0.1/32 scram-sha-256
+host replication cti_collector_login,cti_validator_login,cti_importer_login all reject
+host all cti_collector_login,cti_validator_login,cti_importer_login all reject

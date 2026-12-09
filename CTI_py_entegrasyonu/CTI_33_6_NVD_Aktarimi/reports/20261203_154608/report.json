@@ -1,0 +1,30 @@
+{
+  "status": "incomplete_before_commit",
+  "cisa_commit": "cba9bd5ebbcdf6e914d9398f08009795aca87dec",
+  "publication_allowed": false,
+  "backup_restore_tested": false,
+  "nvd_summary": {
+    "status": "nvd_kev_enrichment_staged",
+    "cisa_commit": "cba9bd5ebbcdf6e914d9398f08009795aca87dec",
+    "requested": 1810,
+    "batches_completed": 19,
+    "batches_total": 19,
+    "received": 1810,
+    "missing_review": [],
+    "metrics_coverage": {
+      "cvssMetricV31": 1804,
+      "cvssMetricV2": 989,
+      "ssvcV203": 1810,
+      "cvssMetricV30": 61,
+      "cvssMetricV40": 124
+    },
+    "status_counts": {
+      "Analyzed": 1810
+    },
+    "all_batches_fetched": true,
+    "all_requested_returned": true,
+    "postgresql_writes": false,
+    "publication_allowed": false,
+    "notice": "This product uses data from the NVD API but is not endorsed or certified by the NVD."
+  }
+}

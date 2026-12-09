@@ -1,0 +1,10 @@
+{
+  "status": "isolated_service_concurrency_verified",
+  "live_writes": false,
+  "test_sql_sha256": "10b6e2f3fbcdf185a0bd6d3a183b767a4957b926511577388f591bb2ab5045f7",
+  "page_sha256": "b34e66e07b5a940a7daeee01885bee6d9d529ef6a83f9bfe84369da2cd25f422",
+  "validator_sql_sha256": "f6ff0126a4b6a46fc73a189c837212b21cfe94baa16acfebec29f2764bdc4648",
+  "importer_sql_sha256": "df406e7ea74dca18c4546e3a6d4aeb9fbbac4e107b36184c09b1492b4f332654",
+  "gate_sql_sha256": "af75eabfea4bafff873e99c8c7ed4fe5246d41d371828c3ad77a403451c3f15b",
+  "cleanup": true
+}

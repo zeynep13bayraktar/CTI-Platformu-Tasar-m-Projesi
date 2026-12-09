@@ -1,0 +1,8 @@
+{
+  "status": "hba_manual_change_pending_verification",
+  "source_activation": false,
+  "cti_data_writes": false,
+  "hba_path": "C:/ProgramData/Microsoft/Windows/Start Menu/Programs/PostgreSQL 18/pg_hba.conf",
+  "original_hba_sha256": "0c8dc6e6e57399790417a6e13b3a8e1b5e27aa19708a2122148fbfe3bdcecd42",
+  "candidate_hba_sha256": "827fb7504206615fc1c88ffac8253aba453d5e9efe4cea3f2a7d53430c162aa2"
+}

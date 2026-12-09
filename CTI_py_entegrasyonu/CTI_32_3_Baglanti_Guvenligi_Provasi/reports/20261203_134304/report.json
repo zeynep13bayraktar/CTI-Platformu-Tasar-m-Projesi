@@ -1,0 +1,9 @@
+{
+  "status": "incomplete",
+  "live_writes": false,
+  "page_sha256": "b34e66e07b5a940a7daeee01885bee6d9d529ef6a83f9bfe84369da2cd25f422",
+  "live_hba_parse_ok": true,
+  "live_hba_rule_count": 6,
+  "live_ssl": "off",
+  "cleanup": true
+}

@@ -1,0 +1,12 @@
+{
+  "status": "local_33_4_cisa_snapshot_verified",
+  "migration_sha256": "7b11608fccb772f7d1485dc35aef0e6786ca7d40d12b290d7e09e09db0f463ec",
+  "adapted_sql_sha256": "d59befb109db56c6591cb66defca055bf8d7555591e595a09f9742f06e0e6f01",
+  "commit": "cba9bd5ebbcdf6e914d9398f08009795aca87dec",
+  "publication_allowed": false,
+  "backup_restore_tested": false,
+  "backup_sha256": "02d1de28f9473a2832a673aa463ec640fb214e99b67cf4b1085c7b26a958eada",
+  "source_id": 5,
+  "document_id": 6,
+  "records": 1810
+}

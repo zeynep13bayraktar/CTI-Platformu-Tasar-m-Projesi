@@ -1,0 +1,16 @@
+{
+  "status": "staging_no_objects_returned",
+  "started_utc": "20261208T120349565104Z",
+  "added_after": "2026-11-04T00:00:00Z",
+  "applied_watermark": null,
+  "postgresql_writes": false,
+  "publication_allowed": false,
+  "scan_file": "scan_20261208T120349573067Z_afd22664.sqlite3",
+  "pages": 1,
+  "received": 0,
+  "unique": 0,
+  "validation_review": 0,
+  "scan_complete": true,
+  "last_server_date_added": null,
+  "ended_utc": "20261208T120355074402Z"
+}

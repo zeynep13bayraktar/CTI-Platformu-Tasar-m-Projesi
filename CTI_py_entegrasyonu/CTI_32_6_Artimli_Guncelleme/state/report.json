@@ -1,0 +1,14 @@
+{
+  "status": "incremental_staging_verified_not_applied",
+  "added_after": "2026-11-04T00:00:00Z",
+  "pages": 1,
+  "received": 0,
+  "unique": 0,
+  "comparison": {},
+  "scan_complete": true,
+  "last_server_date_added": null,
+  "candidate_next_query_after_overlap": null,
+  "applied_watermark": null,
+  "publication_allowed": false,
+  "items": []
+}

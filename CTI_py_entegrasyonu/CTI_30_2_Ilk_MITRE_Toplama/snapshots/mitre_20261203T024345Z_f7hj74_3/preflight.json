@@ -1,0 +1,48 @@
+{
+  "identity": {
+    "db": "cti_platformu_vt",
+    "readonly": "on",
+    "version": 180007
+  },
+  "tables": 51,
+  "functions": {
+    "import_validated_stix_item(bigint)": {
+      "owner": "postgres",
+      "definer": false,
+      "ingest_execute": false,
+      "validator_execute": false,
+      "reader_execute": false,
+      "public_execute": false,
+      "definition_matches_old": true,
+      "owner_matches_old": true,
+      "mode_matches_old": true
+    },
+    "submit_stix_validation(bigint,jsonb,boolean,jsonb)": {
+      "owner": "cti_validation_function_owner",
+      "definer": true,
+      "ingest_execute": false,
+      "validator_execute": true,
+      "reader_execute": false,
+      "public_execute": false,
+      "definition_matches_old": true,
+      "owner_matches_old": true,
+      "mode_matches_old": true
+    }
+  },
+  "sources": [
+    {
+      "id": 1,
+      "name": "MITRE ATT&CK TAXII",
+      "source_type": "taxii",
+      "owner_organization_id": null,
+      "enabled": false,
+      "redistribution_allowed": false
+    }
+  ],
+  "counts": {
+    "organizations": 0,
+    "active_organizations": 0,
+    "versions": 3,
+    "orphan_versions": 3
+  }
+}
