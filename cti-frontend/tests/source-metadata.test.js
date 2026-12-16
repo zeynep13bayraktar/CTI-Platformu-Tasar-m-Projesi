@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateSourceMetadata,loadSourceMetadata} from '../src/api/sourceMetadata.js';
+const t='2026-12-15T12:00:00+00:00';
+const sample=()=>({totals:{sources:1,enabled:1,runs:1,completed:1,running:0,partial_failed:0,documents:1},sources:[{id:1,name:'example',source_type:'test',enabled:true,fetch_interval_minutes:null,redistribution_allowed:false,created_at:t,last_status:'completed'}],runs:[{id:2,source_id:1,source_name:'example',started_at:t,finished_at:t,status:'completed',fetched_count:1,processed_count:1}],documents:[{id:3,source_id:1,source_name:'example',run_id:2,published_at:null,fetched_at:t}]});
+test('source metadata accepts projected rows',()=>assert.deepEqual(validateSourceMetadata(sample()),sample()));
+test('empty RLS view',()=>{const d=sample();d.totals=Object.fromEntries(Object.keys(d.totals).map(k=>[k,0]));d.sources=[];d.runs=[];d.documents=[];assert.deepEqual(validateSourceMetadata(d),d);});
+test('rejects secret or unknown fields',()=>{for(const [k,f] of [['sources','config'],['runs','error_message'],['documents','raw_payload'],['documents','storage_uri']]){const d=sample();d[k][0][f]='no';assert.throws(()=>validateSourceMetadata(d));}});
+test('rejects inconsistent counts',()=>{const d=sample();d.totals.enabled=2;assert.throws(()=>validateSourceMetadata(d));});
+test('rejects missing rows',()=>{const d=sample();d.documents=[];assert.throws(()=>validateSourceMetadata(d));});
+test('rejects invalid timestamp/status/identity',()=>{for(const [k,f,v] of [['documents','fetched_at','2026-12-15'],['runs','status','unknown'],['sources','id',true]]){const d=sample();d[k][0][f]=v;assert.throws(()=>validateSourceMetadata(d));}});
+test('rejects invalid bearer input',async()=>{await assert.rejects(()=>loadSourceMetadata('bad'));});

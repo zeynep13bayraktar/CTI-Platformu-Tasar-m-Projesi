@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {validateGovernance,sharingKeys,approvalKeys,loadGovernance} from '../src/api/sharingGovernance.js';
+const s=Object.assign(Object.fromEntries(sharingKeys.map(k=>[k,0])),{policies:31797,private:31796,shared:1,object_grants:1,read_grants_in_window:1,collection_permissions:1});
+const a=Object.assign(Object.fromEntries(approvalKeys.map(k=>[k,0])),{decisions:1,approved:1,approved_in_window:1});
+const d={organization_id:1,sharing:s,approvals:a};
+test('authorized contract and independent permission sections',()=>{assert.deepEqual(validateGovernance(d,1),d);for(const k of ['sharing','approvals'])assert.deepEqual(validateGovernance({...d,[k]:null},1),{...d,[k]:null});});
+test('wrong scope denied',()=>assert.throws(()=>validateGovernance(d,2)));
+test('unknown sensitive field denied',()=>assert.throws(()=>validateGovernance({...d,approvals:{...a,reason:'secret'}},1)));
+test('bad totals denied',()=>assert.throws(()=>validateGovernance({...d,sharing:{...s,private:0}},1)));
+test('approval time count not larger than approved',()=>assert.throws(()=>validateGovernance({...d,approvals:{...a,approved_in_window:2}},1)));
+test('no section denied',()=>assert.throws(()=>validateGovernance({...d,sharing:null,approvals:null},1)));
+test('403 and network failure propagate without mock fallback',async()=>{await assert.rejects(loadGovernance('a'.repeat(43),1,{fetchImpl:async()=>new Response(JSON.stringify({detail:'denied'}),{status:403,headers:{'content-type':'application/json'}})}),e=>e.status===403);await assert.rejects(loadGovernance('a'.repeat(43),1,{fetchImpl:async()=>{throw Error('network');}}),e=>e.kind==='network');});
+test('GET only and real response validated',async()=>assert.deepEqual(await loadGovernance('a'.repeat(43),1,{fetchImpl:async(p,o)=>{assert.equal(p,'/api/v1/data/sharing/summary');assert.equal(o.method,'GET');assert.equal(o.cache,'no-store');return new Response(JSON.stringify(d),{headers:{'content-type':'application/json'}});}}),d));

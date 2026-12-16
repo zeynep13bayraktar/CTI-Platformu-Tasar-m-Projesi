@@ -1,0 +1,11 @@
+import {apiRequest,ApiError} from './client.js';
+const statuses=['success','failure','denied','unknown'];
+const actions=new Set('iam.privileged.request iam.privileged.approve iam.privileged.revoke iam.role.grant iam.role.revoke iam.membership.add iam.membership.remove stix.object.share stix.object.share.revoke taxii.export.approve taxii.export.revoke marking.clearance.grant marking.clearance.revoke other'.split(' '));
+const shape=(d,keys)=>d!==null&&typeof d==='object'&&!Array.isArray(d)&&Object.keys(d).length===keys.length&&keys.every(k=>Object.hasOwn(d,k));
+const count=n=>Number.isSafeInteger(n)&&n>=0;
+const time=t=>typeof t==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(t)&&Number.isFinite(Date.parse(t));
+const fail=()=>{throw new ApiError('unexpected-response');};
+const scope=(d,org,keys)=>shape(d,keys)&&count(org)&&org>0&&d.organization_id===org;
+export function validateAudit(d,org){if(!scope(d,org,['organization_id','counts','recent']))fail();const c=d.counts,r=d.recent;if(!shape(c,['total',...statuses])||!Object.values(c).every(count)||c.total!==statuses.reduce((n,k)=>n+c[k],0)||!Array.isArray(r)||r.length!==Math.min(100,c.total))fail();let last=null;for(const x of r){if(!shape(x,['occurred_at','actor_kind','event_status','action'])||!time(x.occurred_at)||!['user','service','system','unknown'].includes(x.actor_kind)||!statuses.includes(x.event_status)||!actions.has(x.action)||(last!==null&&x.occurred_at>last))fail();last=x.occurred_at;}if(statuses.some(k=>r.filter(x=>x.event_status===k).length>c[k]))fail();return d;}
+export function validateHealth(d,org){const components=['collector','validator','importer','taxii'];if(!scope(d,org,['organization_id','checked_at','api','database',...components])||!time(d.checked_at)||d.api!=='responded'||d.database!=='actor_roundtrip_ok'||components.some(k=>d[k]!=='not_checked'))fail();return d;}
+export async function loadMonitoring(kind,token,org,options={}){if(!['audit','health'].includes(kind)||typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!count(org)||!org)fail();const d=await apiRequest('/monitoring/'+kind,{...options,method:'GET',token});return kind==='audit'?validateAudit(d,org):validateHealth(d,org);}

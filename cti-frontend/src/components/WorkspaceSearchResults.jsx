@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { pageById } from '../config/navigation.js';
+import { filterWorkspaceResults } from '../config/accessNavigation.js';
 import { searchWorkspace } from '../data/workspaceSearch.js';
 const button='rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-cyan-400';
 function Results({items,kind,onNavigate}) {
@@ -16,8 +17,8 @@ function Results({items,kind,onNavigate}) {
     {items.length>6&&<button type="button" className={button} onClick={()=>setExpanded(x=>!x)}>{expanded?'Daha az göster':`Tüm ${items.length} sonucu göster`}</button>}
   </section>;
 }
-export default function WorkspaceSearchResults({query,onNavigate}) {
+export default function WorkspaceSearchResults({query,onNavigate,canNavigate}) {
   if (!query.trim()) return <p className="rounded-lg border border-slate-800 bg-slate-900 p-3 text-sm text-slate-400">Sayfa adı, e-posta, rol, kaynak, kayıt numarası, CVE veya STIX kimliği ile arayabilirsin. Örn. Kullanıcılar, analist@example.invalid, T1059.</p>;
-  const result=searchWorkspace(query);
+  const result=filterWorkspaceResults(searchWorkspace(query),canNavigate);
   return <div className="space-y-3"><p className="text-xs text-slate-400">Sayfa ve yönetim sonuçları yalnızca anahtar kelimeye göre aranır. Nesne türü, kaynak, tarih ve sürüm filtreleri aşağıdaki STIX sonuçlarına uygulanır. Katalog bağlantısı ilgili ekranı açar; gerçek erişim yetkisi veya kayıt detayına otomatik seçim sağlamaz.</p><div className="grid grid-cols-1 xl:grid-cols-2 gap-3"><Results key={`pages-${query}`} items={result.pages} kind="page" onNavigate={onNavigate}/><Results key={`records-${query}`} items={result.records} kind="record" onNavigate={onNavigate}/></div></div>;
 }

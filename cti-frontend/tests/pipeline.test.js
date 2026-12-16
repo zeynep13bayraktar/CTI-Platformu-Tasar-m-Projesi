@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {validatePipeline} from '../src/api/pipeline.js';
+import {createNavigationAccess} from '../src/config/accessNavigation.js';
+const sample=()=>({candidate_status:{imported:31796,duplicate:304},conflict_status:{},service_events:{'collect:queued':1},leases:{active:0,expired:0}});
+test('valid aggregate',()=>assert.deepEqual(validatePipeline(sample()),sample()));
+test('null denied, not zero',()=>assert.throws(()=>validatePipeline(null)));
+test('unknown field denied',()=>assert.throws(()=>validatePipeline({...sample(),payload:{}})));
+test('bad keys denied',()=>{for(const [f,k] of [['service_events','collect:imported'],['candidate_status','secret'],['conflict_status','secret'],['leases','token']]){const d=sample();d[f][k]=1;assert.throws(()=>validatePipeline(d));}});
+test('bad counts denied',()=>{for(const n of [-1,true,1.5,'1',Number.MAX_SAFE_INTEGER+1]){const d=sample();d.leases.active=n;assert.throws(()=>validatePipeline(d));}});
+test('missing lease denied',()=>{const d=sample();delete d.leases.active;assert.throws(()=>validatePipeline(d));});
+test('overflow denied',()=>{const d=sample();d.candidate_status={queued:Number.MAX_SAFE_INTEGER,failed:1};assert.throws(()=>validatePipeline(d));});
+const identity={user_id:1,organization_id:1,email:'demo@example.invalid',authenticated:true};
+const profile=permissions=>({...identity,organization_name:'els',assigned_roles:['Analyst'],effective_permissions:permissions});
+test('navigation requires source and verified pipeline summary',()=>{for(const [perms,state,flag,want] of [[['source.document.read'],'reachable',true,true],[['source.document.read'],'reachable',false,false],[['stix.object.read'],'reachable',true,false],[['source.document.read'],'unavailable',true,false]]){const p=createNavigationAccess(identity,profile(perms),state,flag);assert.equal(p.canNavigate('validation'),want);assert.equal(p.canNavigate('conflicts'),want);}});

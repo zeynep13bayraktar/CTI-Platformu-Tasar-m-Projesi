@@ -1,5 +1,5 @@
 import { Shield, Activity, Search, Eye, Network, Grid, Bot, Database, Lock, FileText, AlertTriangle, Users, Target, Bug, ShieldAlert, MapPin, Layers, Rss, Download, ListChecks, FileWarning, Share2, ClipboardCheck, UserRound, Building2, UsersRound, KeyRound, ClipboardList, HeartPulse, Settings } from "lucide-react";
-import { navigation } from "../config/navigation.js";
+import ApiConnectionCheck from "./ApiConnectionCheck.jsx";
 const icons = { workspace: Activity, intelligence: Eye, data: Database, sharing: Network, admin: Lock, future: Bot };
 const pageIcons = {
   dashboard: Activity, search: Search, reports: FileText, observations: Eye,
@@ -10,7 +10,7 @@ const pageIcons = {
   users: UserRound, organizations: Building2, groups: UsersRound, roles: KeyRound,
   markings: Lock, audit: ClipboardList, health: HeartPulse, settings: Settings, ai: Bot,
 };
-export default function Sidebar({ activeId, onNavigate, openGroups, onToggleGroup }) {
+export default function Sidebar({ groups, activeId, onNavigate, openGroups, onToggleGroup, apiResult, onCheckApi, identity }) {
   return (
     <aside className="w-full lg:w-72 lg:shrink-0 bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col lg:h-screen lg:sticky lg:top-0">
       <div className="flex items-center gap-3 px-5 py-5 border-b border-slate-800">
@@ -18,7 +18,7 @@ export default function Sidebar({ activeId, onNavigate, openGroups, onToggleGrou
         <div><p className="font-bold tracking-wide text-white">CTI Platform</p><p className="text-xs text-slate-400">STIX 2.1 / TAXII 2.1</p></div>
       </div>
       <nav aria-label="Ana navigasyon" className="cti-nav flex-1 min-h-0 overflow-y-auto p-3 space-y-3 max-h-[50vh] lg:max-h-none">
-        {navigation.map(group => {
+        {groups.map(group => {
           const Icon = icons[group.id];
           const containsActive = group.items.some(item => item.id === activeId);
           const expanded = openGroups[group.id] ?? false;
@@ -41,7 +41,7 @@ export default function Sidebar({ activeId, onNavigate, openGroups, onToggleGrou
           </section>;
         })}
       </nav>
-      <div className="border-t border-slate-800 p-4 text-xs text-slate-400"><div className="flex justify-between gap-2"><span>API bağlantısı</span><span className="text-amber-300">Bağlı değil</span></div><p className="mt-1 text-slate-500">Demo ortamı · AI ikinci dönem</p></div>
+      <div className="border-t border-slate-800 p-4 text-xs text-slate-400"><p className="mb-2">API bağlantısı · Son kontrol</p><ApiConnectionCheck result={apiResult} onCheck={onCheckApi} /><p className="mt-1 text-slate-500">{identity ? "Test API oturumu · Örnek veriler" : "Demo ortamı"} · AI ikinci dönem</p></div>
     </aside>
   );
 }

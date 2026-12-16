@@ -6,7 +6,7 @@ import ObjectDetail from '../components/ObjectDetail.jsx';
 import WorkspaceSearchResults from '../components/WorkspaceSearchResults.jsx';
 const control='w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-cyan-400';
 const button='rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed';
-export default function ObjectExplorerPage({ page, searchQuery='', allowedTypes=null, title=null, catalogRows=null, technicalMode=null, onNavigate }) {
+export default function ObjectExplorerPage({ page, searchQuery='', allowedTypes=null, title=null, catalogRows=null, technicalMode=null, onNavigate, canNavigate }) {
   const [filters,setFilters]=useState({...defaultFilters,query:searchQuery});
   const [pageNumber,setPageNumber]=useState(1);
   const [selected,setSelected]=useState(null);
@@ -34,7 +34,7 @@ export default function ObjectExplorerPage({ page, searchQuery='', allowedTypes=
       </div>
       {invalidDates&&<p role="alert" className="text-sm text-amber-300">Başlangıç tarihi bitiş tarihinden sonra olamaz.</p>}
     </section>
-    {page.id==='search'&&<WorkspaceSearchResults query={filters.query} onNavigate={onNavigate}/>}
+    {page.id==='search'&&<WorkspaceSearchResults query={filters.query} onNavigate={onNavigate} canNavigate={canNavigate}/>}
     <div className={`grid grid-cols-1 gap-4 ${detail?'2xl:grid-cols-5':''}`}>
       <section className={`min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4 ${detail?'2xl:col-span-3':''}`}>
         <div className="flex justify-between items-center gap-3 mb-3"><h2 className="font-semibold">{page.id==='search'?'STIX nesne sonuçları':'Sonuçlar'}</h2><p role="status" className="text-xs text-slate-400">{rows.length} kayıt</p></div>

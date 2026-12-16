@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {filterLiveMatrix,tacticColors} from '../src/data/liveMitreMatrix.js';
+const a={stix_id:'attack-pattern--a',name:'Command and Scripting Interpreter',external_id:'T1059',subtechnique:false,version_id:1};
+const b={stix_id:'attack-pattern--b',name:'PowerShell',external_id:'T1059.001',subtechnique:true,version_id:2};
+const matrix={tactics:[{stix_id:'t1',shortname:'execution',techniques:[a,b]},{stix_id:'t2',shortname:'persistence',techniques:[a]},{stix_id:'t3',shortname:'initial-access',techniques:[]}]};
+test('original demo tactic colors preserved',()=>{assert.equal(tacticColors('initial-access').dot,'bg-rose-400');assert.equal(tacticColors('execution').dot,'bg-amber-400');assert.equal(tacticColors('persistence').dot,'bg-emerald-400');});
+test('unknown tactic uses safe fallback',()=>{assert.equal(tacticColors('unknown').dot,'bg-slate-400');assert.equal(tacticColors('__proto__').dot,'bg-slate-400');});
+test('counts unique techniques separately from matches',()=>{const v=filterLiveMatrix(matrix);assert.equal(v.total,2);assert.equal(v.filtered,2);assert.equal(v.matches,3);assert.deepEqual(v.columns.map(t=>t.stix_id),['t1','t2','t3']);});
+test('search names case insensitively',()=>{const v=filterLiveMatrix(matrix,' POWERSHELL ');assert.equal(v.filtered,1);assert.equal(v.matches,1);assert.deepEqual(v.columns[0].techniques,[b]);});
+test('search ATT&CK ID and STIX ID',()=>{assert.equal(filterLiveMatrix(matrix,'t1059.001').filtered,1);assert.equal(filterLiveMatrix(matrix,'attack-pattern--a').matches,2);});
+test('filter tactic by actual ID and preserve full matrix total',()=>{const v=filterLiveMatrix(matrix,'','t2');assert.equal(v.total,2);assert.equal(v.filtered,1);assert.equal(v.matches,1);assert.equal(v.columns[0].stix_id,'t2');});
+test('empty API and zero matches never invent entries',()=>{assert.deepEqual(filterLiveMatrix({tactics:[]}),{columns:[],total:0,filtered:0,matches:0});assert.equal(filterLiveMatrix(matrix,'none').filtered,0);assert.equal(filterLiveMatrix(matrix,'','missing').matches,0);});
+test('input unchanged and subtechnique metadata preserved',()=>{const before=JSON.stringify(matrix);assert.equal(filterLiveMatrix(matrix,'powershell').columns[0].techniques[0].subtechnique,true);assert.equal(JSON.stringify(matrix),before);});

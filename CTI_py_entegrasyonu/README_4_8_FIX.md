@@ -1,0 +1,12 @@
+# 4.8 login diagnostics patch
+
+First live attempt: R00 PASS; R07 PASS, clone cti48_test_5410ed1520aa68de removed; generic HTTP login expected 200 got 401. No R01 or R08 confirmation. The exact failed account and cause are unknown. 401 may mean invalid app credentials or rejected live profile. No evidence of a broken RLS or MITRE rule. The clone API adapter is unchanged from the successful 4.7 version.
+
+Replace only api/verify_48_security_dev.py and api/test_48_security_dev.py using this ZIP in the backend root. Leave PostgreSQL 55432 running and normal API/React/collectors/pgAdmin sessions closed. Run:
+
+    python -m unittest discover -s api -p "test_*_dev.py" -q
+    python -m api.verify_48_security_dev
+
+Enter test postgres password, then each account's **application** password, privately. These differ from the DB role passwords. No credentials/token/payload should be sent in chat. The preflight reuses authenticate and hardened.revalidate against the source development DB (read-only; no token, no vault mutation). The existing live HTTP login and all security assertions are retained. It prints PRECHECK PASS per uid before creating the clone, LOGIN PASS per uid when clone login succeeds. A preflight failure stops before clone creation and differentiates credential rejection, actor/store unavailability, profile rejection/unavailability. If all prechecks pass but clone login fails, inspect the identified account and clone-only revalidation path. Do not reset any passwords, modify roles, or alter marking rules based on 401 alone. Source snapshot comparison is now in finally, after successful cleanup, so R08 can run on ordinary test failures too, if baseline captured. R08 PASS alone does not mean 4.8 passed. Source verification is limited to the existing snapshot checks; cleanup failure or source check failure can prevent R08; source comparison does not prove byte-level equality.
+
+173 unit tests passed locally (169 + 4 new: valid preflight, rejected credentials redacted, profile denial, clone account-specific error). No real Windows DPAPI/PostgreSQL run locally. No production or normal API source changes. If any FAIL or CLEANUP INCOMPLETE, send output, don't retry blindly. Full success still requires final line `4.8 SECURITY REGRESSION VERIFIED - DISPOSABLE CLONE REMOVED`. Prior MITRE expiry date remains 2026-12-15 17:38:36.284223 +03; no renewal in this patch. If expired, original R02 handles it and reports untested transition.

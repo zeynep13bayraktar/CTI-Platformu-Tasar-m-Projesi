@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {listStix,searchStix,readStix,stixMessage} from '../src/api/stix.js';
+const token='a'.repeat(43);
+const row={version_id:7,stix_id:'attack-pattern--00000000-0000-4000-8000-000000000001',ingested_at:'2026-12-14T10:00:00+00:00'};
+const searchRow={...row,object_type:'attack-pattern',name:'Test %_ & #'};
+const payload={id:row.stix_id,type:'attack-pattern',name:'<script>sample</script>'};
+const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+const mock=(body,status)=>({fetchImpl:async()=>response(body,status)});
+const list=(items=[row])=>({count:items.length,limit:50,oldest_first:false,items});
+const detail={...row,object_type:'attack-pattern',payload};
+const bad=e=>e.kind==='unexpected-response';
+const input=e=>e.kind==='invalid-stix-input';
+test('list contract and bearer/no-store',async()=>{
+ const data=await listStix(token,{limit:1,oldestFirst:true},{fetchImpl:async(url,opts)=>{assert.equal(url,'/api/v1/stix/versions?limit=1&oldest_first=true');assert.equal(opts.headers.Authorization,`Bearer ${token}`);assert.equal(opts.cache,'no-store');assert.equal(opts.method,'GET');return response({count:1,limit:1,oldest_first:true,items:[row]});}});assert.deepEqual(data,{count:1,items:[row]});});
+test('empty list is valid',async()=>assert.deepEqual(await listStix(token,{},mock(list([]))),{count:0,items:[]}));
+test('search URL encodes exact literal query and type',async()=>{const q='Test %_ & #';const data=await searchStix(token,{q,objectType:'attack-pattern'},{fetchImpl:async(url,opts)=>{const u=new URL(url,'http://local.invalid');assert.equal(u.pathname,'/api/v1/stix/search');assert.equal(u.searchParams.get('q'),q);assert.equal(u.searchParams.get('object_type'),'attack-pattern');assert.equal(u.hash,'');assert.equal(opts.headers.Authorization,`Bearer ${token}`);return response({count:1,items:[searchRow]});}});assert.deepEqual(data.items,[searchRow]);});
+test('empty search and null name allowed',async()=>{assert.equal((await searchStix(token,{},mock({count:0,items:[]}))).count,0);assert.equal((await searchStix(token,{},mock({count:1,items:[{...searchRow,name:null}]}))).items[0].name,null);});
+test('invalid limits, query, sort and token fail before network',async()=>{const no={fetchImpl:()=>assert.fail('unexpected fetch')};for(const n of [0,101,1.5,'50'])await assert.rejects(listStix(token,{limit:n},no),input);await assert.rejects(listStix(token,{oldestFirst:'true'},no),input);await assert.rejects(searchStix(token,{q:'x'.repeat(201)},no),input);await assert.rejects(searchStix(token,{objectType:'x'.repeat(101)},no),input);await assert.rejects(listStix('',{},no),input);});
+test('list metadata and count contract rejects corrupt records',async()=>{for(const d of [{...list(),count:2},{...list(),limit:100},{...list(),oldest_first:true},list([row,row]),list([{...row,version_id:2**53}]),list([{...row,ingested_at:'2026-12-14'}]),list([{...row,stix_id:''}])])await assert.rejects(listStix(token,{},mock(d)),bad);});
+test('search invalid type or name denied',async()=>{for(const r of [{...searchRow,object_type:'tool'},{...searchRow,name:3}])await assert.rejects(searchStix(token,{objectType:'attack-pattern'},mock({count:1,items:[r]})),bad);});
+test('detail URL and exact identity/payload',async()=>{const data=await readStix(token,row,{fetchImpl:async(url,opts)=>{assert.equal(url,'/api/v1/stix/versions/7');assert.equal(opts.headers.Authorization,`Bearer ${token}`);return response(detail);}});assert.deepEqual(data,detail);});
+test('detail mismatch and invalid payload fail closed',async()=>{for(const d of [{...detail,version_id:8},{...detail,stix_id:'other'},{...detail,payload:{...payload,type:'tool'}},{...detail,payload:{...payload,id:'other'}},{...detail,payload:[]},{...detail,object_type:'tool',payload:{...payload,type:'tool'}}])await assert.rejects(readStix(token,searchRow,mock(d)),bad);});
+test('invalid detail ID never becomes path',async()=>{for(const id of [0,NaN,'../7',2**53])await assert.rejects(readStix(token,{...row,version_id:id},{fetchImpl:()=>assert.fail()}),input);});
+for(const status of [401,403,404,503])test(`HTTP ${status} remains error, no demo fallback`,async()=>{await assert.rejects(readStix(token,row,mock({detail:'SECRET_INTERNAL'},status)),e=>e.status===status&&!stixMessage(e).includes('SECRET_INTERNAL'));});
+test('network and malformed body fail, no fabricated results',async()=>{await assert.rejects(listStix(token,{},{fetchImpl:async()=>{throw new Error('internal');}}),e=>e.kind==='network');await assert.rejects(searchStix(token,{},{fetchImpl:async()=>new Response('<html>',{headers:{'content-type':'text/html'}})}),bad);});
+test('each call uses its own token',async()=>{const tokens=['a'.repeat(43),'b'.repeat(43)];await Promise.all(tokens.map((t,i)=>listStix(t,{}, {fetchImpl:async(_,opts)=>{assert.equal(opts.headers.Authorization,`Bearer ${t}`);return response(list(i?[]:[row]));}}).then(r=>assert.equal(r.count,i?0:1))));});

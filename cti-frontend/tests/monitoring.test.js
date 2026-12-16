@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {validateAudit,validateHealth,loadMonitoring} from '../src/api/monitoring.js';
+const t='2026-12-15T20:00:00.123456Z',token='a'.repeat(43);
+const audit=()=>({organization_id:1,counts:{total:1,success:1,failure:0,denied:0,unknown:0},recent:[{occurred_at:t,actor_kind:'service',event_status:'success',action:'other'}]});
+const health=()=>({organization_id:1,checked_at:t,api:'responded',database:'actor_roundtrip_ok',collector:'not_checked',validator:'not_checked',importer:'not_checked',taxii:'not_checked'});
+test('valid audit and health',()=>{assert.deepEqual(validateAudit(audit(),1),audit());assert.deepEqual(validateHealth(health(),1),health());});
+test('organization isolation',()=>{assert.throws(()=>validateAudit(audit(),2));assert.throws(()=>validateHealth(health(),2));});
+test('reject arbitrary audit content',()=>{for(const k of ['metadata','actor_ref','target_id','request_id']){const d=audit();d.recent[0][k]='secret';assert.throws(()=>validateAudit(d,1));}const d=audit();d.recent[0].action='secret';assert.throws(()=>validateAudit(d,1));});
+test('reject counts and unmeasured health',()=>{const a=audit();a.counts.total=2;assert.throws(()=>validateAudit(a,1));const h=health();h.collector='healthy';assert.throws(()=>validateHealth(h,1));});
+test('same origin GET and bearer; denial has no fallback',async()=>{const options={fetchImpl:async(url,init)=>{assert.equal(url,'/api/v1/monitoring/audit');assert.equal(init.headers.Authorization,'Bearer '+token);assert.equal(init.method,'GET');return new Response(JSON.stringify({detail:'denied'}),{status:403,headers:{'Content-Type':'application/json'}});}};await assert.rejects(loadMonitoring('audit',token,1,options),e=>e.status===403);});

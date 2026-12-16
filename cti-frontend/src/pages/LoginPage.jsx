@@ -1,13 +1,20 @@
 import { Shield, Network, Database, Lock, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
+import ApiConnectionCheck from "../components/ApiConnectionCheck.jsx";
 
-export default function LoginPage({ onDemo }) {
+export default function LoginPage({ onDemo, apiResult, onCheckApi, onLogin, busy, notice }) {
   const [showPassword, setShowPassword] = useState(false);
-  const [notice, setNotice] = useState("");
 
   function handleSubmit(event) {
     event.preventDefault();
-    setNotice("Kimlik doğrulama API'si henüz bağlı değil. Önizleme için demo butonunu kullanın.");
+    if (busy) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const email = String(data.get("email")).trim();
+    const password = String(data.get("password"));
+    form.elements.namedItem("password").value = "";
+    setShowPassword(false);
+    void onLogin(email, password);
   }
 
   return (
@@ -31,27 +38,28 @@ export default function LoginPage({ onDemo }) {
       </section>
       <section className="flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md">
-          <div className="text-xs text-amber-300 border border-amber-500/25 bg-amber-500/10 inline-block rounded-md px-3 py-1.5 mb-6">Frontend önizleme · API bağlı değil</div>
+          <div className="text-xs text-amber-300 border border-amber-500/25 bg-amber-500/10 inline-block rounded-md px-3 py-1.5 mb-6">Geliştirme API’si · Test hesabı</div>
+          <div className="mb-6"><ApiConnectionCheck result={apiResult} onCheck={onCheckApi} /></div>
           <h2 className="text-3xl font-bold">Oturum açın</h2>
           <p className="text-sm text-slate-400 mt-2 mb-6">Güvenli çalışma alanınıza erişin.</p>
-          <form onSubmit={handleSubmit} className="space-y-5" autoComplete="off">
-            <p className="text-xs text-slate-400">Bu ekran henüz tasarım aşamasında. Gerçek parolanızı girmeyin.</p>
+          <form onSubmit={handleSubmit} className="space-y-5" autoComplete="on">
+            <p className="text-xs text-slate-400">Yalnızca daha önce oluşturulan test uygulaması hesabını kullanın. PostgreSQL parolanızı girmeyin.</p>
             <div>
               <label htmlFor="email" className="block text-sm font-medium mb-2">E-posta adresi</label>
-              <input id="email" type="email" placeholder="analist@example.invalid" className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm outline-none focus:border-cyan-400" disabled />
+              <input id="email" name="email" type="email" autoComplete="username" required maxLength={254} placeholder="demo@example.invalid" className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm outline-none focus:border-cyan-400" disabled={busy} />
             </div>
             <div>
               <label htmlFor="password" className="block text-sm font-medium mb-2">Parola</label>
               <div className="relative">
-                <input id="password" type={showPassword ? "text" : "password"} placeholder="••••••••••••" className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 pr-12 text-sm outline-none focus:border-cyan-400" disabled />
+                <input id="password" name="password" autoComplete="current-password" required maxLength={128} type={showPassword ? "text" : "password"} placeholder="••••••••••••" className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 pr-12 text-sm outline-none focus:border-cyan-400" disabled={busy} />
                 <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? "Parolayı gizle" : "Parolayı göster"} className="absolute right-3 top-3 text-slate-400"><span className="sr-only">{showPassword ? "Gizle" : "Göster"}</span>{showPassword ? <EyeOff className="w-5 h-5"/> : <Eye className="w-5 h-5"/>}</button>
               </div>
             </div>
-            <button type="submit" className="w-full rounded-lg border border-slate-700 bg-slate-800 py-3 text-sm font-semibold text-slate-300">Giriş yap (API bekleniyor)</button>
+            <button type="submit" disabled={busy} className="w-full rounded-lg bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-50">{busy ? "İşlem sürüyor…" : "Giriş yap"}</button>
             {notice && <p role="status" className="text-sm text-amber-300">{notice}</p>}
           </form>
           <div className="flex items-center gap-3 my-6 text-xs text-slate-500"><span className="flex-1 h-px bg-slate-800"/>TASARIM ÖNİZLEMESİ<span className="flex-1 h-px bg-slate-800"/></div>
-          <button type="button" onClick={onDemo} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 py-3 font-semibold text-sm text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-400">Demo arayüzünü aç <ArrowRight className="w-4 h-4"/></button>
+          <button type="button" onClick={onDemo} disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 py-3 font-semibold text-sm text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-400">Demo arayüzünü aç <ArrowRight className="w-4 h-4"/></button>
           <p className="mt-4 text-xs text-slate-500 leading-relaxed">Demo modu yalnızca örnek verileri gösterir. Kimlik doğrulaması veya yetkilendirme sağlamaz.</p>
         </div>
       </section>

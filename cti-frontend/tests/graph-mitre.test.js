@@ -1,0 +1,12 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {loadGraph,loadMitre} from '../src/api/graphMitre.js';
+const token='a'.repeat(43);const center={version_id:1,stix_id:'intrusion-set--a',object_type:'intrusion-set',name:'A'};const neighbor={version_id:2,stix_id:'attack-pattern--b',object_type:'attack-pattern',name:'B'};const edge={version_id:3,stix_id:'relationship--c',relationship_type:'uses',source_ref:center.stix_id,target_ref:neighbor.stix_id,neighbor};const g={center,edges:[edge],truncated:false};const m={matrices:[{...center,object_type:'x-mitre-matrix',domains:['enterprise-attack'],tactics:[{...center,object_type:'x-mitre-tactic',shortname:'execution',techniques:[{...neighbor,external_id:'T1000',subtechnique:false}]}]}],limit_exceeded:false};
+const response=(d,status=200)=>({fetchImpl:async()=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json'}})});
+test('graph contract and bearer',async()=>{let url,headers;const d=await loadGraph(token,1,20,{fetchImpl:async(u,o)=>{url=u;headers=o.headers;return new Response(JSON.stringify(g),{headers:{'Content-Type':'application/json'}})}});assert.deepEqual(d,g);assert.equal(url,'/api/v1/stix/graph/1?limit=20');assert.equal(headers.Authorization,`Bearer ${token}`);});
+test('wrong center denied',async()=>assert.rejects(loadGraph(token,2,20,response(g))));
+test('mismatched edge denied',async()=>assert.rejects(loadGraph(token,1,20,response({...g,edges:[{...edge,target_ref:'hidden'}]}))));
+test('duplicate edge denied',async()=>assert.rejects(loadGraph(token,1,20,response({...g,edges:[edge,edge]}))));
+test('invalid limit denied',async()=>assert.rejects(loadGraph(token,1,31,response(g))));
+test('matrix contract',async()=>assert.deepEqual(await loadMitre(token,response(m)),m));
+test('matrix empty or bounded',async()=>{for(const b of [true,false])assert.deepEqual(await loadMitre(token,response({matrices:[],limit_exceeded:b})),{matrices:[],limit_exceeded:b});});
+test('matrix wrong technique rejected',async()=>{const bad=structuredClone(m);bad.matrices[0].tactics[0].techniques[0].object_type='malware';await assert.rejects(loadMitre(token,response(bad)));});
+test('401 and 404 propagated',async()=>{await assert.rejects(loadMitre(token,response({},401)),e=>e.status===401);await assert.rejects(loadGraph(token,1,20,response({},404)),e=>e.status===404);});

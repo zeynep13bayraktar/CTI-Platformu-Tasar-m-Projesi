@@ -12,7 +12,7 @@ export default class LoadBoundary extends Component {
     if (!this.state.failed) return this.props.children;
     return <section role="alert" className="rounded-lg border border-rose-500/30 bg-slate-900 text-slate-100 p-6 space-y-3">
       <h2 className="text-lg font-semibold">Ekran yüklenemedi</h2>
-      <p className="text-sm text-slate-300">Sayfayı yeniden yükleyebilirsin. Demo oturumu kapanır, yerel görünüm tercihleri korunur.</p>
+      <p className="text-sm text-slate-300">Sayfayı yeniden yükleyebilirsin. Yerel oturum kapanır, görünüm tercihleri korunur.</p>
       <div className="flex flex-wrap gap-2"><button type="button" onClick={() => window.location.reload()} className="rounded-lg bg-cyan-700 px-3 py-2 text-sm">Sayfayı yenile</button>
       {this.props.showExit !== false && this.props.onExit && <button type="button" onClick={this.props.onExit} className="rounded-lg border border-slate-600 px-3 py-2 text-sm">{this.props.exitLabel ?? "Giriş ekranına dön"}</button>}</div>
     </section>;
