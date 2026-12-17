@@ -1,0 +1,1 @@
+"""CTI Platformu - Otomatik Veri Toplama, STIX 2.1 Normalizasyonu ve Zamanlayici Modulu."""
