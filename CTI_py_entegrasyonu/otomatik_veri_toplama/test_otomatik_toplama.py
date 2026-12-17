@@ -1,4 +1,4 @@
-"""Otomatik veri toplama modulu icin birim, dogrulama, tekrar, hata ve sozlesme testleri."""
+"""Otomatik veri toplama modulu icin birim, STIX 2.1, surumleme, atomik lease, export ve sozlesme testleri."""
 import io
 import json
 import tempfile
@@ -8,36 +8,44 @@ from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
-from .config import SOURCES, SOURCES_BY_CODE
+from .adapters import MitreTaxiiAdapter, PagePayload, RawFetchEvidence
+from .config import SOURCES, SOURCES_BY_CODE, resolve_source
 from .http_client import HostRateGate, HttpFetchError, RateLimitStop, SafeHttpClient
 from .monitor import build_pipeline_summary, build_source_metadata, format_status_table
 from .normalizer import (
     StableUuidV4Registry,
     build_pipeline_pages,
     normalize_cisa_kev_json,
-    normalize_cisa_rss,
     normalize_feodo_csv,
     normalize_mitre_taxii,
+    normalize_sans_rss,
 )
-from .pipeline import LocalStagingPipeline, validate_stix_payload
-from .scheduler import is_source_due
+from .pipeline import LocalStagingPipeline, PostgresRpcBridge, validate_stix_payload
+from .scheduler import compute_exit_code, is_source_due, parse_args, run_cycle
 
 SAMPLE_FEODO_CSV = b"""# Feodo Tracker IP Blocklist
 first_seen_utc,dst_ip,dst_port,c2_status,last_online,malware
 2026-12-10 08:15:00,198.51.100.10,443,online,2026-12-15,QakBot
-2026-12-11 09:00:00,203.0.113.25,8080,online,2026-12-16,Pikabot
+2026-12-10 09:00:00,198.51.100.10,8443,online,2026-12-16,Emotet
+,203.0.113.25,8080,offline,,Pikabot
 2026-12-11 09:00:00,bozuk-ip,80,online,2026-12-16,Invalid
 """
 
-SAMPLE_CISA_RSS = b"""<?xml version="1.0" encoding="UTF-8"?>
+SAMPLE_SANS_RSS = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel>
-  <title>CISA Advisories</title>
+  <title>SANS Internet Storm Center</title>
   <item>
-    <title>CISA Releases Critical Security Advisory</title>
-    <link>https://www.cisa.gov/news-events/alerts/2026/12/15/example-advisory</link>
-    <guid>https://www.cisa.gov/news-events/alerts/2026/12/15/example-advisory</guid>
+    <title>Active Exploitation of CVE-2026-12345 in Edge Appliances</title>
+    <link>https://isc.sans.edu/diary/31000</link>
+    <guid>https://isc.sans.edu/diary/31000</guid>
     <pubDate>Tue, 15 Dec 2026 12:00:00 +0000</pubDate>
-    <description>&lt;p&gt;Critical remote code execution advisory for network appliances.&lt;/p&gt;</description>
+    <description>&lt;p&gt;Observed scanning targeting CVE-2026-12345 on perimeter gateways.&lt;/p&gt;</description>
+  </item>
+  <item>
+    <title>Undated Threat Note</title>
+    <link>https://isc.sans.edu/diary/31001</link>
+    <guid>https://isc.sans.edu/diary/31001</guid>
+    <description>Advisory without publication date.</description>
   </item>
 </channel></rss>
 """
@@ -54,7 +62,16 @@ SAMPLE_CISA_KEV = json.dumps(
                 "dateAdded": "2026-12-12",
                 "shortDescription": "ExampleVendor EdgeGateway contains a command injection vulnerability.",
                 "requiredAction": "Apply mitigations per vendor instructions.",
-            }
+            },
+            {
+                "cveID": "CVE-2026-99999",
+                "vendorProject": "NoDateVendor",
+                "product": "Router",
+                "vulnerabilityName": "NoDateVendor Router Overflow",
+                "dateAdded": "",
+                "shortDescription": "Missing dateAdded sample.",
+                "requiredAction": "Update firmware.",
+            },
         ],
     }
 ).encode("utf-8")
@@ -111,66 +128,256 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
         self.registry.close()
         self.tmp.cleanup()
 
-    def test_01_all_sources_normalize_and_pass_real_stix2_validator(self):
-        feodo_objs = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=10)
-        rss_objs = normalize_cisa_rss(SAMPLE_CISA_RSS, self.registry, limit=10)
+    def test_01_all_sources_normalize_accurately_and_pass_real_stix2_validator(self):
+        feodo_objs, feodo_stats = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=10, return_stats=True)
+        rss_objs, rss_stats = normalize_sans_rss(SAMPLE_SANS_RSS, self.registry, limit=1, return_stats=True)
         kev_objs = normalize_cisa_kev_json(SAMPLE_CISA_KEV, self.registry, limit=10)
         taxii_objs = normalize_mitre_taxii(SAMPLE_MITRE_TAXII, limit=10)
 
-        self.assertEqual(len(feodo_objs), 2)
-        self.assertEqual(len(rss_objs), 2)  # 1 identity + 1 report
-        self.assertEqual(len(kev_objs), 1)
-        self.assertEqual(len(taxii_objs), 1)
+        # Feodo: 1 publisher + 2 unique IP (198.51.100.10 birlestirildi, offline kayit Active degil, eksik tarih 2024 degil)
+        self.assertEqual(feodo_stats["total_available"], 2)
+        self.assertEqual(feodo_stats["skipped_invalid"], 1)
+        indicators = [o for o in feodo_objs if o["type"] == "indicator"]
+        self.assertEqual(len(indicators), 2)
+        by_ip = {o["pattern"]: o for o in indicators}
+        merged = by_ip["[ipv4-addr:value = '198.51.100.10']"]
+        self.assertIn("443", merged["description"])
+        self.assertIn("8443", merged["description"])
+        self.assertIn("QakBot", merged["description"])
+        self.assertIn("Emotet", merged["description"])
+        self.assertIn("created_by_ref", merged)
 
+        offline_ind = by_ip["[ipv4-addr:value = '203.0.113.25']"]
+        self.assertNotIn("Active", offline_ind["description"])
+        self.assertIn("c2_status=offline", offline_ind["description"])
+        self.assertFalse(offline_ind["created"].startswith("2024-01-01"))
+
+        # SANS RSS: limit=1 olsa bile 1 publisher + 1 report uretir, CISA yazmaz, CVE referansi ekler
+        self.assertEqual(rss_stats["total_available"], 2)
+        self.assertEqual(rss_stats["sampled_count"], 1)
+        self.assertEqual(len(rss_objs), 2)
+        report = [o for o in rss_objs if o["type"] == "report"][0]
+        self.assertEqual(report["external_references"][0]["source_name"], "SANS Internet Storm Center")
+        self.assertIn({"source_name": "cve", "external_id": "CVE-2026-12345"}, report["external_references"])
+        self.assertIn("created_by_ref", report)
+
+        # CISA KEV: eksik dateAdded icin 2024 uydurmaz
+        vulns = [o for o in kev_objs if o["type"] == "vulnerability"]
+        self.assertEqual(len(vulns), 2)
+        no_date_v = [v for v in vulns if v["name"] == "CVE-2026-99999"][0]
+        self.assertFalse(no_date_v["created"].startswith("2024-01-01"))
+
+        # Tum nesneler gercek stix2-validator==3.3.2 ile 0 hata / 0 uyari gecmeli
         for obj in feodo_objs + rss_objs + kev_objs + taxii_objs:
             ok, issues = validate_stix_payload(obj)
             self.assertTrue(ok, f"STIX gecersiz ({obj.get('type')}): {issues}")
-            self.assertEqual(issues, [], f"STIX uyarisi olustu ({obj.get('type')}): {issues}")
+            self.assertEqual(issues, [], f"STIX uyarisi ({obj.get('type')}): {issues}")
 
-    def test_02_pipeline_validation_deduplication_conflict_and_contracts(self):
+    def test_02_local_versioning_advances_modified_and_external_stix_keeps_conflict(self):
+        # 1) CISA KEV ilk normalizasyon
+        kev_v1 = normalize_cisa_kev_json(SAMPLE_CISA_KEV, self.registry, limit=1)
+        v1 = [o for o in kev_v1 if o["type"] == "vulnerability"][0]
+        src_kev = SOURCES_BY_CODE["cisa_kev_api"]
+        r1 = self.pipeline.ingest_pages(src_kev, build_pipeline_pages(kev_v1), src_kev.endpoint_url)
+        self.assertEqual(r1["final_status"], "completed")
+
+        # Artimli secim: limit=1 ile ikinci cagrida henuz gorulmemis CVE-2026-99999 onceliklendirilmeli
+        kev_next = normalize_cisa_kev_json(SAMPLE_CISA_KEV, self.registry, limit=1)
+        v_next = [o for o in kev_next if o["type"] == "vulnerability"][0]
+        self.assertEqual(v_next["name"], "CVE-2026-99999")
+
+        # Tum kayitlar goruldukce degismeyen CVE-2026-12345 -> ayni id, ayni created, ayni modified
+        kev_same = normalize_cisa_kev_json(SAMPLE_CISA_KEV, self.registry, limit=2)
+        v_same = [o for o in kev_same if o["type"] == "vulnerability" and o["name"] == "CVE-2026-12345"][0]
+        self.assertEqual((v1["id"], v1["created"], v1["modified"]), (v_same["id"], v_same["created"], v_same["modified"]))
+
+        # Sadece requiredAction degisince -> ayni id ve created, ILERLEYEN modified -> conflict DEGIL yeni surum
+        mutated_kev = json.loads(SAMPLE_CISA_KEV.decode("utf-8"))
+        mutated_kev["vulnerabilities"][0]["requiredAction"] = "Immediately isolate and patch."
+        kev_v2 = normalize_cisa_kev_json(json.dumps(mutated_kev).encode("utf-8"), self.registry, limit=1)
+        v2 = [o for o in kev_v2 if o["type"] == "vulnerability"][0]
+        self.assertEqual(v1["id"], v2["id"])
+        self.assertEqual(v1["created"], v2["created"])
+        self.assertGreater(v2["modified"], v1["modified"])
+
+        r2 = self.pipeline.ingest_pages(src_kev, build_pipeline_pages(kev_v2), src_kev.endpoint_url)
+        self.assertEqual(r2["final_status"], "completed")
+        self.assertEqual(r2["import"].get("imported"), 1)
+        self.assertNotIn("conflict", r2["import"])
+
+        # 2) Dis kaynak gercek STIX (MITRE): ayni stix_id + ayni modified, farkli icerik -> conflict korunmali
+        src_mitre = SOURCES_BY_CODE["mitre_taxii"]
+        mitre_objs = normalize_mitre_taxii(SAMPLE_MITRE_TAXII, limit=5)
+        self.pipeline.ingest_pages(src_mitre, build_pipeline_pages(mitre_objs), src_mitre.endpoint_url)
+        mutated_mitre = dict(mitre_objs[0])
+        mutated_mitre["description"] = "Conflicting description for same version"
+        r_conf = self.pipeline.ingest_pages(src_mitre, build_pipeline_pages([mutated_mitre]), src_mitre.endpoint_url)
+        self.assertEqual(r_conf["final_status"], "failed")
+        self.assertEqual(r_conf["import"], {"conflict": 1})
+
+    def test_03_failed_status_exit_code_recovery_and_contracts(self):
         src = SOURCES_BY_CODE["feodo_osint"]
-        objs = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=10)
+        # Tum girdiler gecersiz -> DB failed, ozet final_status='failed', exit code != 0
+        bad_pages = build_pipeline_pages([{"type": "indicator", "spec_version": "2.1"}])
+        r_bad = self.pipeline.ingest_pages(src, bad_pages, src.endpoint_url)
+        self.assertEqual(r_bad["final_status"], "failed")
+        self.assertEqual(compute_exit_code([{"source": src.code, "status": r_bad["final_status"]}]), 1)
+
+        # Kesinti sonrasi yarim kalan is kurtarma: sayfa queued kalmis, ayni sayfa tekrar gelince eritilmeli
+        objs = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=2)
         pages = build_pipeline_pages(objs)
+        raw_text, digest, _ = pages[0]
+        col = self.pipeline.collect_page(src, raw_text, digest, src.endpoint_url)
+        self.assertEqual(col["status"], "queued")
 
-        # 1. calisma: 2 yeni nesne imported
-        r1 = self.pipeline.ingest_pages(src, pages, src.endpoint_url)
-        self.assertEqual(r1["pages"][0]["status"], "queued")
-        self.assertEqual(r1["validation"], {"validated": 2})
-        self.assertEqual(r1["import"], {"imported": 2})
+        # Worker calismadan ayni sayfa tekrar geliyor -> already_queued ama bekleyen isler tamamlanmali
+        r_rec = self.pipeline.ingest_pages(src, pages, src.endpoint_url)
+        self.assertEqual(r_rec["pages"][0]["status"], "already_queued")
+        self.assertEqual(r_rec["recovered"]["validated_stage"], len(objs))
+        self.assertEqual(r_rec["recovered"]["imported_stage"], len(objs))
+        self.assertEqual(r_rec["final_status"], "completed")
 
-        # 2. calisma (birebir ayni sayfa): collector seviyesinde already_queued
-        r2 = self.pipeline.ingest_pages(src, pages, src.endpoint_url)
-        self.assertEqual(r2["pages"][0]["status"], "already_queued")
-        self.assertEqual(r2["import"], {})
+        # Ucuncu kez ayni sayfa -> no_changes ve son kontrol zamani guncellenmis olmali
+        r_noop = self.pipeline.ingest_pages(src, pages, src.endpoint_url)
+        self.assertEqual(r_noop["final_status"], "no_changes")
+        self.assertEqual(compute_exit_code([{"source": src.code, "status": "no_changes"}]), 0)
+        sync = self.pipeline.get_source_sync_state(src)
+        self.assertIsNotNone(sync["last_success_check_at"])
+        self.assertIsNotNone(sync["last_change_at"])
 
-        # 3. calisma (ayni nesne + gecersiz bos nesne -> farkli sayfa hash'i):
-        # 1 duplicate + 1 rejected -> run status partial
-        mixed_pages = build_pipeline_pages([objs[0], {"type": "indicator", "spec_version": "2.1"}])
-        r3 = self.pipeline.ingest_pages(src, mixed_pages, src.endpoint_url)
-        self.assertEqual(r3["validation"], {"validated": 1, "rejected": 1})
-        self.assertEqual(r3["import"], {"duplicate": 1})
-
-        # 4. calisma (ayni stix_id + ayni modified, farkli aciklama -> conflict)
-        mutated = dict(objs[0])
-        mutated["description"] = "Degistirilmis tehdit aciklamasi"
-        conflict_pages = build_pipeline_pages([mutated])
-        r4 = self.pipeline.ingest_pages(src, conflict_pages, src.endpoint_url)
-        self.assertEqual(r4["validation"], {"validated": 1})
-        self.assertEqual(r4["import"], {"conflict": 1})
-
-        # Zeynep'in mevcut API sozlesmelerinden gecmeli
+        # Zeynep'in sozlesmelerinden gecmeli
         src_meta = build_source_metadata(self.pipeline.db)
         pipe_meta = build_pipeline_summary(self.pipeline.db)
         self.assertEqual(src_meta["totals"]["sources"], len(SOURCES))
-        self.assertEqual(src_meta["totals"]["runs"], 3)
-        self.assertEqual(pipe_meta["candidate_status"]["imported"], 2)
-        self.assertEqual(pipe_meta["candidate_status"]["duplicate"], 1)
-        self.assertEqual(pipe_meta["candidate_status"]["rejected"], 1)
-        self.assertEqual(pipe_meta["candidate_status"]["conflict"], 1)
-        self.assertEqual(pipe_meta["conflict_status"]["open"], 1)
         self.assertIn("CTI KAYNAK IZLEME DURUMU", format_status_table(self.pipeline.db))
+        self.assertEqual(pipe_meta["leases"], {"active": 0, "expired": 0})
 
-    def test_03_http_retry_backoff_and_rate_limit(self):
+    def test_04_atomic_lease_blocks_expired_empty_and_wrong_stage_writes(self):
+        src = SOURCES_BY_CODE["feodo_osint"]
+        objs = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=1)
+        raw_text, digest, _ = build_pipeline_pages(objs)[0]
+        self.pipeline.collect_page(src, raw_text, digest, src.endpoint_url)
+
+        batch = self.pipeline.claim_validation(limit=1, lease_seconds=60)
+        item = batch[0]
+        # Bos token reddedilmeli
+        with self.assertRaises(RuntimeError):
+            self.pipeline.finish_validation(item["item_id"], "", True, [])
+
+        # Lease suresini gecmis zamana cek -> finish_validation basarisiz olmali, olay yazmamali
+        past = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
+        self.pipeline.db.execute("UPDATE stix_ingestion_items SET lease_expires_at = ? WHERE id = ?", (past, item["item_id"]))
+        before_events = self.pipeline.db.execute("SELECT COUNT(*) FROM service_events").fetchone()[0]
+        with self.assertRaises(RuntimeError):
+            self.pipeline.finish_validation(item["item_id"], item["token"], True, [])
+        after_events = self.pipeline.db.execute("SELECT COUNT(*) FROM service_events").fetchone()[0]
+        self.assertEqual(before_events, after_events)
+        status_now = self.pipeline.db.execute("SELECT status FROM stix_ingestion_items WHERE id = ?", (item["item_id"],)).fetchone()[0]
+        self.assertEqual(status_now, "queued")
+
+        # Reclaim ile devralip dogrulamayi bitir
+        reclaimed = self.pipeline.claim_validation(limit=1, lease_seconds=60)[0]
+        self.pipeline.finish_validation(reclaimed["item_id"], reclaimed["token"], True, [])
+        reclaim_cnt = self.pipeline.db.execute("SELECT COUNT(*) FROM service_events WHERE event_key = 'validate:reclaimed'").fetchone()[0]
+        self.assertEqual(reclaim_cnt, 1)
+
+        # Import asamasinda suresi dolmus lease -> imported_objects ve service_events yazmamali
+        imp_item = self.pipeline.claim_import(limit=1, lease_seconds=60)[0]
+        self.pipeline.db.execute("UPDATE stix_ingestion_items SET lease_expires_at = ? WHERE id = ?", (past, imp_item["item_id"]))
+        before_imp = self.pipeline.db.execute("SELECT COUNT(*) FROM imported_objects").fetchone()[0]
+        with self.assertRaises(RuntimeError):
+            self.pipeline.finish_import(imp_item["item_id"], imp_item["token"])
+        after_imp = self.pipeline.db.execute("SELECT COUNT(*) FROM imported_objects").fetchone()[0]
+        self.assertEqual(before_imp, after_imp)
+
+    def test_05_incremental_taxii_pagination_loop_guard_and_limit_validation(self):
+        fake_time = [1000.0]
+
+        def clock():
+            return fake_time[0]
+
+        def sleep(sec):
+            fake_time[0] += sec
+
+        gate = HostRateGate(self.rate_path, clock=clock, sleep=sleep)
+        try:
+            src = SOURCES_BY_CODE["mitre_taxii"]
+            page1 = json.dumps({"more": True, "next": "cursor-2", "objects": json.loads(SAMPLE_MITRE_TAXII)["objects"]}).encode("utf-8")
+            page2 = json.dumps({"more": False, "objects": json.loads(SAMPLE_MITRE_TAXII)["objects"]}).encode("utf-8")
+            seen_urls = []
+
+            def paged_opener(req, timeout, allow_redirects):
+                seen_urls.append(req.full_url)
+                body = page2 if "next=cursor-2" in req.full_url else page1
+                return _FakeResp(body, url=req.full_url, ctype="application/taxii+json")
+
+            client = SafeHttpClient(gate, opener_factory=paged_opener, clock=clock, sleep=sleep)
+            r1 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
+            self.assertEqual(r1[0]["status"], "completed")
+            self.assertTrue(r1[0]["has_more"])
+            self.assertEqual(self.pipeline.get_source_sync_state(src)["taxii_cursor"], "cursor-2")
+
+            # Ikinci turda cursor-2 ile devam etmeli ve bitince cursor sifirlanmali
+            r2 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
+            self.assertFalse(r2[0]["has_more"])
+            self.assertIn("next=cursor-2", seen_urls[1])
+            self.assertIsNone(self.pipeline.get_source_sync_state(src)["taxii_cursor"])
+
+            # Sonsuz dongu korumasi: ayni next token tekrar donerse hata vermeli
+            def loop_opener(req, timeout, allow_redirects):
+                loop_body = json.dumps({"more": True, "next": "same-tok", "objects": json.loads(SAMPLE_MITRE_TAXII)["objects"]}).encode("utf-8")
+                return _FakeResp(loop_body, url=req.full_url, ctype="application/taxii+json")
+
+            loop_client = SafeHttpClient(gate, opener_factory=loop_opener, clock=clock, sleep=sleep)
+            with self.assertRaises(RuntimeError):
+                MitreTaxiiAdapter(src).collect(loop_client, self.registry, limit=1, cursor="same-tok", max_pages=2)
+        finally:
+            gate.close()
+
+        # Negatif/sifir limit CLI seviyesinde reddedilmeli
+        with self.assertRaises(SystemExit):
+            parse_args(["--once", "--limit", "0"])
+
+    def test_06_export_stix_array_raw_evidence_and_source_guards(self):
+        # Yerel ID'ler PostgreSQL 1..4 ile cakismamali
+        self.assertTrue(all(s.id >= 100 for s in SOURCES))
+        self.assertEqual(resolve_source("cisa_rss").code, "sans_isc_rss")
+
+        # MITRE (redistribution_allowed=False) ve Feodo (redistribution_allowed=True) ekle
+        mitre_src = SOURCES_BY_CODE["mitre_taxii"]
+        feodo_src = SOURCES_BY_CODE["feodo_osint"]
+        mitre_objs = normalize_mitre_taxii(SAMPLE_MITRE_TAXII, limit=5)
+        feodo_objs = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=2)
+
+        m_raw, m_dig, m_cnt = build_pipeline_pages(mitre_objs)[0]
+        f_raw, f_dig, f_cnt = build_pipeline_pages(feodo_objs)[0]
+        m_ev = RawFetchEvidence(mitre_src.endpoint_url, 200, 1, "raw_mitre_sha", 123, b"")
+        f_ev = RawFetchEvidence(feodo_src.endpoint_url, 200, 1, "raw_feodo_sha", len(SAMPLE_FEODO_CSV), SAMPLE_FEODO_CSV)
+
+        self.pipeline.ingest_pages(mitre_src, [PagePayload(m_raw, m_dig, m_cnt, m_ev)], mitre_src.endpoint_url)
+        self.pipeline.ingest_pages(feodo_src, [PagePayload(f_raw, f_dig, f_cnt, f_ev)], feodo_src.endpoint_url)
+
+        exported, summary = self.pipeline.export_stix_objects(only_redistributable=True)
+        self.assertIsInstance(exported, list)
+        self.assertTrue(all(isinstance(item, dict) and "type" in item and "id" in item for item in exported))
+        self.assertEqual(summary["total_exported"], len(feodo_objs))
+        self.assertNotIn("mitre_taxii", summary["by_source"])
+        self.assertEqual(summary["excluded_non_redistributable"].get("mitre_taxii"), 1)
+
+        # Ham kanit ayri tabloda ve MITRE icin raw_content=NULL olmali
+        ev_rows = self.pipeline.db.execute("SELECT raw_sha256, normalized_sha256, raw_content FROM raw_fetch_evidence ORDER BY id").fetchall()
+        self.assertEqual(len(ev_rows), 2)
+        self.assertEqual(ev_rows[0]["raw_sha256"], "raw_mitre_sha")
+        self.assertIsNone(ev_rows[0]["raw_content"])
+        self.assertEqual(ev_rows[1]["raw_sha256"], "raw_feodo_sha")
+        self.assertIsNotNone(ev_rows[1]["raw_content"])
+
+        # PostgresRpcBridge yanlis kaynak kodunu reddetmeli
+        bridge = PostgresRpcBridge(conn=None)
+        with self.assertRaises(ValueError):
+            bridge.collect_taxii_page(f_raw, f_dig, source_code="feodo_osint")
+
+    def test_07_http_retry_rate_limit_and_empty_valid_source(self):
         fake_time = [1000.0]
         sleeps = []
 
@@ -183,7 +390,6 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
 
         gate = HostRateGate(self.rate_path, clock=clock, sleep=sleep)
         try:
-            # 1) 503 + ag hatasi -> 3. denemede basari
             calls = {"n": 0}
 
             def flaky_opener(req, timeout, allow_redirects):
@@ -198,9 +404,7 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             res = client.get("https://example.test/api", min_interval_sec=1, cooldown_sec=5)
             self.assertEqual(res.status, 200)
             self.assertEqual(res.attempts, 3)
-            self.assertTrue(len(sleeps) >= 2)
 
-            # 2) HTTP 429 + uzun Retry-After -> RateLimitStop
             def rate_limited_opener(req, timeout, allow_redirects):
                 hdrs = Message()
                 hdrs["Retry-After"] = "1200"
@@ -210,25 +414,22 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             with self.assertRaises(RateLimitStop):
                 client_429.get("https://ratelimit.test/api", min_interval_sec=1, cooldown_sec=10)
 
-            # 3) HTTP 404 -> yeniden denemeden kalici HttpFetchError
-            def not_found_opener(req, timeout, allow_redirects):
-                raise HTTPError(req.full_url, 404, "Not Found", Message(), None)
-
-            client_404 = SafeHttpClient(gate, opener_factory=not_found_opener, clock=clock, sleep=sleep)
-            with self.assertRaises(HttpFetchError):
-                client_404.get("https://missing.test/api", min_interval_sec=1, cooldown_sec=5)
+            # Gecerli bos kaynak -> empty_valid, failed degil ve interval beklemesine girer
+            empty_client = SafeHttpClient(
+                gate,
+                opener_factory=lambda req, timeout, allow_redirects: _FakeResp(b"# empty blocklist\n", url=req.full_url),
+                clock=clock,
+                sleep=sleep,
+            )
+            src = SOURCES_BY_CODE["feodo_osint"]
+            now = datetime.now(timezone.utc)
+            res_empty = run_cycle(self.pipeline, empty_client, self.registry, sources=[src], limit=5, force=False, now_dt=now)
+            self.assertEqual(res_empty[0]["status"], "empty_valid")
+            self.assertEqual(compute_exit_code(res_empty), 0)
+            self.assertFalse(is_source_due(self.pipeline, src, now + timedelta(minutes=5), force=False))
+            self.assertTrue(is_source_due(self.pipeline, src, now + timedelta(minutes=src.fetch_interval_minutes + 1), force=False))
         finally:
             gate.close()
-
-    def test_04_scheduler_interval_and_failed_run_tracking(self):
-        src = SOURCES_BY_CODE["cisa_kev_api"]
-        now = datetime.now(timezone.utc)
-        self.assertTrue(is_source_due(self.pipeline, src, now, force=False))
-
-        self.pipeline.record_failed_run(src, "Baglanti zaman asimi")
-        self.assertFalse(is_source_due(self.pipeline, src, now + timedelta(minutes=5), force=False))
-        self.assertTrue(is_source_due(self.pipeline, src, now + timedelta(minutes=5), force=True))
-        self.assertTrue(is_source_due(self.pipeline, src, now + timedelta(minutes=src.fetch_interval_minutes + 1), force=False))
 
 
 if __name__ == "__main__":

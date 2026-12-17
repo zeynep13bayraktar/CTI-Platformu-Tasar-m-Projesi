@@ -1,34 +1,40 @@
-CTI PLATFORMU - OTOMATIK VERI TOPLAMA VE STIX 2.1 NORMALIZASYON MODULU
+CTI PLATFORMU - OTOMATIK VERI TOPLAMA VE STIX 2.1 NORMALIZASYON MODULU (v1.1)
 
 Kapsam:
-1. Veri kaynaklari: MITRE ATT&CK (TAXII 2.1), abuse.ch Feodo Tracker (OSINT CSV),
-   SANS Internet Storm Center Advisories (RSS XML), CISA KEV (JSON API).
-2. Veri toplama adaptorleri: adapters.py
-3. STIX 2.1 normalizasyonu: normalizer.py (stix2-validator==3.3.2 ile 0 hata / 0 uyari)
-4. Pipeline entegrasyonu: pipeline.py (Collector-Validator-Importer yerel staging +
-   PostgreSQL RPC koprusu: cti.v2_collect_taxii_page, v2_claim_validation,
-   v2_finish_validation, v2_claim_import, v2_finish_import)
-5. Zamanlayici (Scheduler): scheduler.py (--once, --loop, --force, --print-windows-task)
-6. Hata yonetimi ve API hiz limiti: http_client.py (timeout, retry/backoff, HTTP 429 Retry-After, dosya kilidi)
-7. Kaynak izleme: monitor.py (api/source_metadata_contract_dev.py ve api/pipeline_contract_dev.py uyumlu)
-8. Testler: test_otomatik_toplama.py
+1. Veri kaynaklari (yerel SQLite ID 101..104; PostgreSQL data_sources 1..4 ile cakismaz):
+   - mitre_taxii  (101): MITRE ATT&CK Enterprise (TAXII 2.1, artimli more/next, redistribution_allowed=False)
+   - feodo_osint  (102): abuse.ch Feodo Tracker (OSINT CSV, c2_status + coklu port/malware birlestirme)
+   - sans_isc_rss (103): SANS Internet Storm Center (RSS XML, CVE external_references baglantisi)
+   - cisa_kev_api (104): CISA Known Exploited Vulnerabilities (JSON API)
+2. STIX 2.1 normalizasyonu (normalizer.py):
+   - stix2-validator==3.3.2 ile 0 hata / 0 uyari.
+   - Sabit id ve created, degismeyen icerikte sabit modified, icerik degisikliginde ilerleyen modified.
+   - Eksik tarihlerde sabit 2024 degeri uydurulmaz; ilk normalizasyon zamani kalici saklanir.
+   - UYARI: state/pipeline_state.sqlite3 icindeki stix_id_registry tablosu sifirlanirsa
+     yerel uretilen STIX UUIDv4 kimlikleri yeniden olusturulur.
+3. Pipeline ve izlenebilirlik (pipeline.py):
+   - Collector-Validator-Importer yerel staging + atomik lease kontrolu (id + asama + token + sure).
+   - Ham HTTP kaniti (raw_fetch_evidence) ile normalizasyon zarfi (raw_documents) ayrilmistir.
+   - Kaynak basina last_attempt_at, last_success_check_at ve last_change_at ayri tutulur.
+   - PostgresRpcBridge.collect_taxii_page yalnizca mitre_taxii icin izinlidir.
+   - redistribution_allowed yerel --export-stix filtresidir; PostgreSQL yayin onayi yerine gecmez.
 
 Calistirma Komutlari (CTI_py_entegrasyonu klasorunde):
-- Birim ve sozlesme testleri:
+- Birim ve kabul testleri:
   .\.venv\Scripts\python.exe -m unittest -v otomatik_veri_toplama.test_otomatik_toplama
 
-- Tum kaynaklardan gercek veriyle tek seferlik toplama:
+- Tum kaynaklardan gercek veriyle tek seferlik toplama (hatada sifirdan farkli cikis kodu):
   .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --once --force --limit 5
 
-- Tekrar eden veri (duplicate) testi icin ayni komutu ikinci kez calistirin:
+- Tekrar kontrolu (no_changes) ve artimli TAXII testi:
   .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --once --force --limit 5
 
-- Kaynak izleme durumunu goruntuleme:
+- Paylasima izinli STIX 2.1 nesnelerini saf JSON dizisi olarak disa aktarma (CTI17/report.py uyumlu):
+  .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --export-stix .\otomatik_veri_toplama\state\exported_stix.json --export-summary .\otomatik_veri_toplama\state\exported_summary.json
+
+- Kaynak izleme durumu:
   .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --status
   .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --status-json
-
-- Surekli zamanlayici dongusu:
-  .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --loop --tick-seconds 60
 
 - Windows Gorev Zamanlayici kayit komutu:
   .\.venv\Scripts\python.exe -m otomatik_veri_toplama.scheduler --print-windows-task

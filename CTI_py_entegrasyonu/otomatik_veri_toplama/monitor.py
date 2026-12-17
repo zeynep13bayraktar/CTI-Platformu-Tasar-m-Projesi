@@ -1,4 +1,4 @@
-"""Kaynak izleme: son veri cekme zamani, islem sonucu ve sozlesme uyumlu raporlama."""
+"""Kaynak izleme: son kontrol/degisim zamani, islem sonucu ve sozlesme uyumlu raporlama."""
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -118,38 +118,47 @@ def format_status_table(db: sqlite3.Connection) -> str:
     src_meta = build_source_metadata(db)
     pipe_meta = build_pipeline_summary(db)
 
-    latest_by_src = {}
-    for run in src_meta["runs"]:
-        if run["source_id"] not in latest_by_src:
-            latest_by_src[run["source_id"]] = run
+    sync_by_src = {}
+    try:
+        for r in db.execute(
+            "SELECT source_id, last_attempt_at, last_success_check_at, last_change_at, last_outcome, taxii_more "
+            "FROM source_sync_state"
+        ).fetchall():
+            sync_by_src[int(r["source_id"])] = r
+    except sqlite3.OperationalError:
+        pass
 
     imported_by_src = {
         int(r[0]): int(r[1])
         for r in db.execute("SELECT source_id, COUNT(*) FROM imported_objects GROUP BY source_id").fetchall()
     }
+    evidence_count = 0
+    try:
+        evidence_count = db.execute("SELECT COUNT(*) FROM raw_fetch_evidence").fetchone()[0]
+    except sqlite3.OperationalError:
+        pass
 
     lines = [
         "=== CTI KAYNAK IZLEME DURUMU ===",
-        f"{'ID':<3} {'Tur':<6} {'Durum':<10} {'Aralik(dk)':<10} {'Son Cekme (UTC)':<27} {'Kayit':<6} Kaynak",
-        "-" * 105,
+        f"{'ID':<4} {'Tur':<6} {'Sonuc':<12} {'Son Kontrol (UTC)':<21} {'Son Degisim (UTC)':<21} {'Kayit':<6} Kaynak",
+        "-" * 115,
     ]
     for src in src_meta["sources"]:
-        run = latest_by_src.get(src["id"])
-        last_time = (run["finished_at"] or run["started_at"])[:26] if run else "-"
-        status = src["last_status"] or "bekliyor"
-        interval = str(src["fetch_interval_minutes"] or "-")
+        sync = sync_by_src.get(src["id"])
+        last_check = (sync["last_success_check_at"][:19] if (sync and sync["last_success_check_at"]) else "-")
+        last_chg = (sync["last_change_at"][:19] if (sync and sync["last_change_at"]) else "-")
+        outcome = (sync["last_outcome"] if (sync and sync["last_outcome"]) else (src["last_status"] or "bekliyor"))
         imp_cnt = imported_by_src.get(src["id"], 0)
         lines.append(
-            f"{src['id']:<3} {src['source_type']:<6} {status:<10} {interval:<10} "
-            f"{last_time:<27} {imp_cnt:<6} {src['name']}"
+            f"{src['id']:<4} {src['source_type']:<6} {outcome:<12} {last_check:<21} {last_chg:<21} {imp_cnt:<6} {src['name']}"
         )
 
-    lines.append("-" * 105)
+    lines.append("-" * 115)
     lines.append(
         f"Toplam Kaynak: {src_meta['totals']['sources']} | "
         f"Calisma: {src_meta['totals']['runs']} (Tamamlanan: {src_meta['totals']['completed']}, "
         f"Kismi/Hata: {src_meta['totals']['partial_failed']}) | "
-        f"Dokuman: {src_meta['totals']['documents']}"
+        f"Dokuman: {src_meta['totals']['documents']} | Ham Kanit: {evidence_count}"
     )
     lines.append(f"Pipeline Durumu: {pipe_meta['candidate_status']}")
     lines.append(f"Servis Olaylari: {pipe_meta['service_events']}")
