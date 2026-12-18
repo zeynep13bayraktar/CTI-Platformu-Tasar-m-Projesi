@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 """Secilen OSINT, RSS, API ve TAXII kaynaklari icin veri toplama adaptorleri."""
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
