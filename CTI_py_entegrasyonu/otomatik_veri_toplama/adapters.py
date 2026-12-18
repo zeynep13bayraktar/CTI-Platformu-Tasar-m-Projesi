@@ -329,7 +329,7 @@ class NvdApiAdapter(BaseAdapter):
                 all_objects.extend(objects)
                 for raw_text, digest, cnt in build_pipeline_pages(objects):
                     ev = RawFetchEvidence(
-                        request_url=result.final_url,
+                        request_url=result.url,
                         http_status=result.status,
                         attempts=result.attempts,
                         raw_sha256=sha256_hex(result.raw_bytes),
@@ -366,7 +366,7 @@ class NvdApiAdapter(BaseAdapter):
         empty_valid = (len(all_pages) == 0 and last_result is not None and last_result.status == 200)
         return CollectionBatch(
             source=self.source,
-            request_url=last_result.final_url if last_result else self.source.endpoint_url,
+            request_url=last_result.url if last_result else self.source.endpoint_url,
             http_status=last_result.status if last_result else 0,
             attempts=last_result.attempts if last_result else 0,
             raw_bytes=last_result.raw_bytes if last_result else b"",
