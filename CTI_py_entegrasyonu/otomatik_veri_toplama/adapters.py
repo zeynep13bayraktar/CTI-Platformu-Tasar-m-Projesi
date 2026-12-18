@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 """Secilen OSINT, RSS, API ve TAXII kaynaklari icin veri toplama adaptorleri."""
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
@@ -49,6 +50,8 @@ class CollectionBatch:
     next_cursor: str = None
     has_more: bool = False
     empty_valid: bool = False
+    next_start_index: int = 0
+    last_mod_end: str = None
     stats: dict = field(default_factory=dict)
 
 
@@ -251,18 +254,130 @@ class CisaKevApiAdapter(BaseAdapter):
 
 
 class NvdApiAdapter(BaseAdapter):
-    def collect(self, client: SafeHttpClient, registry: StableUuidV4Registry, limit: int = DEFAULT_ITEM_LIMIT, cursor=None, max_pages=1) -> CollectionBatch:
-        params = {"resultsPerPage": max(1, min(limit, 100))}
-        url = f"{self.source.endpoint_url}?{urlencode(params)}"
-        result = client.get(
-            url,
-            headers={"Accept": "application/json"},
-            min_interval_sec=self.source.min_interval_sec,
-            cooldown_sec=self.source.cooldown_sec,
-            allow_redirects=self.source.allow_redirects,
+    def collect(
+        self,
+        client: SafeHttpClient,
+        registry: StableUuidV4Registry,
+        limit: int = DEFAULT_ITEM_LIMIT,
+        cursor=None,
+        max_pages: int = DEFAULT_MAX_PAGES,
+        start_index: int = 0,
+        last_mod_start: str = None,
+    ) -> CollectionBatch:
+        page_size = max(1, min(limit, 100))
+        now_dt = datetime.now(timezone.utc)
+        last_mod_end = now_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+        mod_start_param = None
+        if last_mod_start:
+            try:
+                start_dt = datetime.fromisoformat(str(last_mod_start).replace("Z", "+00:00"))
+                if start_dt.tzinfo is None:
+                    start_dt = start_dt.replace(tzinfo=timezone.utc)
+                max_window = now_dt - timedelta(days=120)
+                if start_dt < max_window:
+                    start_dt = max_window
+                mod_start_param = start_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            except ValueError:
+                mod_start_param = None
+
+        cur_index = max(0, int(start_index or 0))
+        seen_indices = set()
+        pages_fetched = 0
+        all_objects = []
+        all_pages = []
+        total_available = 0
+        skipped_invalid = 0
+        changed_available = 0
+        last_result = None
+        has_more = False
+        next_index = 0
+
+        while pages_fetched < max(1, int(max_pages or 1)):
+            if cur_index in seen_indices:
+                raise RuntimeError(f"NVD sayfalama dongu korumasi tetiklendi: startIndex={cur_index}")
+            seen_indices.add(cur_index)
+
+            params = {"resultsPerPage": page_size, "startIndex": cur_index}
+            if mod_start_param:
+                params["lastModStartDate"] = mod_start_param
+                params["lastModEndDate"] = last_mod_end
+
+            url = f"{self.source.endpoint_url}?{urlencode(params)}"
+            result = client.get(
+                url,
+                headers={"Accept": "application/json"},
+                min_interval_sec=self.source.min_interval_sec,
+                cooldown_sec=self.source.cooldown_sec,
+                allow_redirects=self.source.allow_redirects,
+            )
+            last_result = result
+            pages_fetched += 1
+
+            raw_payload = json.loads(result.raw_bytes.decode("utf-8-sig"))
+            vulns = raw_payload.get("vulnerabilities") if isinstance(raw_payload, dict) else None
+            total_results = int(raw_payload.get("totalResults") or 0) if isinstance(raw_payload, dict) else 0
+            received_count = len(vulns) if isinstance(vulns, list) else 0
+
+            objects, stats = normalize_nvd_json(result.raw_bytes, registry=registry, limit=page_size, return_stats=True)
+            total_available += stats["total_available"]
+            skipped_invalid += stats["skipped_invalid"]
+            changed_available += stats["changed_available"]
+
+            if objects:
+                all_objects.extend(objects)
+                for raw_text, digest, cnt in build_pipeline_pages(objects):
+                    ev = RawFetchEvidence(
+                        request_url=result.final_url,
+                        http_status=result.status,
+                        attempts=result.attempts,
+                        raw_sha256=sha256_hex(result.raw_bytes),
+                        raw_size_bytes=len(result.raw_bytes),
+                        raw_bytes=result.raw_bytes if self.source.store_raw_content else b"",
+                        requested_cursor=str(cur_index),
+                        next_cursor=str(cur_index + received_count) if received_count else None,
+                        more=(cur_index + received_count < total_results),
+                    )
+                    all_pages.append(PagePayload(raw_text, digest, cnt, ev))
+
+            advanced = cur_index + received_count
+            if received_count > 0 and advanced < total_results:
+                has_more = True
+                next_index = advanced
+                cur_index = advanced
+            else:
+                has_more = False
+                next_index = 0
+                break
+
+        stats_summary = {
+            "pages_fetched": pages_fetched,
+            "total_available": total_available,
+            "sampled_count": len(all_objects),
+            "skipped_invalid": skipped_invalid,
+            "changed_available": changed_available,
+            "start_index": start_index,
+            "next_start_index": next_index,
+            "total_results": total_results if last_result else 0,
+            "last_mod_start_date": mod_start_param,
+            "last_mod_end_date": last_mod_end,
+        }
+        empty_valid = (len(all_pages) == 0 and last_result is not None and last_result.status == 200)
+        return CollectionBatch(
+            source=self.source,
+            request_url=last_result.final_url if last_result else self.source.endpoint_url,
+            http_status=last_result.status if last_result else 0,
+            attempts=last_result.attempts if last_result else 0,
+            raw_bytes=last_result.raw_bytes if last_result else b"",
+            objects=all_objects,
+            pages=all_pages,
+            has_more=has_more,
+            next_cursor=str(next_index) if has_more else None,
+            stats=stats_summary,
+            empty_valid=empty_valid,
+            next_start_index=next_index,
+            last_mod_end=last_mod_end,
         )
-        objects, stats = normalize_nvd_json(result.raw_bytes, registry=registry, limit=limit, return_stats=True)
-        return _single_fetch_batch(self.source, result, objects, stats)
 
 ADAPTER_MAP = {
     "nvd_api": NvdApiAdapter,

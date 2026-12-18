@@ -77,13 +77,24 @@ def run_cycle(
 
         LOG.info("Kaynak cekiliyor: %s (%s)", source.code, source.source_type)
         try:
-            batch = adapter.collect(
-                client=client,
-                registry=registry,
-                limit=limit,
-                cursor=cursor,
-                max_pages=max_pages,
-            )
+            if source.code == "nvd_api":
+                batch = adapter.collect(
+                    client=client,
+                    registry=registry,
+                    limit=limit,
+                    cursor=cursor,
+                    max_pages=max_pages,
+                    start_index=sync_state.get("nvd_start_index", 0),
+                    last_mod_start=sync_state.get("nvd_last_mod_end"),
+                )
+            else:
+                batch = adapter.collect(
+                    client=client,
+                    registry=registry,
+                    limit=limit,
+                    cursor=cursor,
+                    max_pages=max_pages,
+                )
             if not batch.pages:
                 if batch.empty_valid:
                     ev = RawFetchEvidence(
@@ -110,6 +121,8 @@ def run_cycle(
                     )
                     if source.source_type == "taxii":
                         pipeline.save_taxii_cursor(source, batch.next_cursor, batch.has_more)
+                    if source.code == "nvd_api":
+                        pipeline.save_nvd_sync_state(source, batch.next_start_index, batch.last_mod_end)
                     results.append(
                         {
                             "source": source.code,
@@ -136,6 +149,8 @@ def run_cycle(
             # TAXII devam anahtari yalnizca sayfa basariyla kuyruga alindiktan sonra saklanir
             if source.source_type == "taxii" and final_status in ("completed", "no_changes", "partial", "running"):
                 pipeline.save_taxii_cursor(source, batch.next_cursor, batch.has_more)
+            if source.code == "nvd_api" and final_status in ("completed", "no_changes", "partial", "running"):
+                pipeline.save_nvd_sync_state(source, batch.next_start_index, batch.last_mod_end)
 
             results.append(
                 {

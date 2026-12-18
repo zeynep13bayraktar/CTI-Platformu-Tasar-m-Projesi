@@ -497,5 +497,67 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             gate.close()
 
 
+    def test_09_nvd_pagination_and_incremental_last_mod(self):
+        gate = HostRateGate(self.rate_path, clock=lambda: 5000.0, sleep=lambda sec: None)
+        try:
+            src = SOURCES_BY_CODE["nvd_api"]
+            seen_urls = []
+
+            def make_cve(cve_id, desc):
+                return {
+                    "cve": {
+                        "id": cve_id,
+                        "published": "2026-12-01T00:00:00.000Z",
+                        "lastModified": "2026-12-10T00:00:00.000Z",
+                        "descriptions": [{"lang": "en", "value": desc}],
+                    }
+                }
+
+            page_map = {
+                "0": {"totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10001", "First CVE")]},
+                "1": {"totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10002", "Second CVE")]},
+                "2": {"totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10003", "Third CVE")]},
+            }
+
+            def nvd_opener(req, timeout, allow_redirects):
+                seen_urls.append(req.full_url)
+                idx = "0"
+                if "startIndex=1" in req.full_url:
+                    idx = "1"
+                elif "startIndex=2" in req.full_url:
+                    idx = "2"
+                body = json.dumps(page_map[idx]).encode("utf-8")
+                return _FakeResp(body, url=req.full_url, ctype="application/json")
+
+            client = SafeHttpClient(gate, opener_factory=nvd_opener, clock=lambda: 5000.0, sleep=lambda sec: None)
+
+            # 1. tur: max_pages=1 -> startIndex=0 alir, nvd_start_index=1 kaydeder
+            r1 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
+            self.assertEqual(r1[0]["status"], "completed")
+            st1 = self.pipeline.get_source_sync_state(src)
+            self.assertEqual(st1["nvd_start_index"], 1)
+            self.assertIsNotNone(st1["nvd_last_mod_end"])
+
+            # 2. tur: max_pages=2 -> startIndex=1 ve startIndex=2 alir, bitince 0'a sifirlar
+            r2 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=2, force=True)
+            self.assertEqual(r2[0]["status"], "completed")
+            self.assertTrue(any("startIndex=1" in u for u in seen_urls))
+            self.assertTrue(any("startIndex=2" in u for u in seen_urls))
+            self.assertTrue(any("lastModStartDate=" in u and "lastModEndDate=" in u for u in seen_urls[1:]))
+            st2 = self.pipeline.get_source_sync_state(src)
+            self.assertEqual(st2["nvd_start_index"], 0)
+            self.assertIsNotNone(st2["nvd_last_mod_end"])
+
+            imported_cves = {
+                json.loads(r["payload"])["name"]
+                for r in self.pipeline.db.execute(
+                    "SELECT payload FROM imported_objects WHERE object_type = 'vulnerability'"
+                ).fetchall()
+            }
+            self.assertEqual(imported_cves, {"CVE-2026-10001", "CVE-2026-10002", "CVE-2026-10003"})
+        finally:
+            gate.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
