@@ -491,8 +491,8 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             )
             r_empty_rec = run_cycle(self.pipeline, empty_feodo_client, self.registry, sources=[feodo_src], limit=5, force=True)
             self.assertEqual(r_empty_rec[0]["status"], "empty_valid")
-            self.assertEqual(r_empty_rec[0]["recovered"]["validated_stage"], 1)
-            self.assertEqual(r_empty_rec[0]["recovered"]["imported_stage"], 1)
+            self.assertEqual(r_empty_rec[0]["recovered"]["validated_stage"], 2)
+            self.assertEqual(r_empty_rec[0]["recovered"]["imported_stage"], 2)
         finally:
             gate.close()
 

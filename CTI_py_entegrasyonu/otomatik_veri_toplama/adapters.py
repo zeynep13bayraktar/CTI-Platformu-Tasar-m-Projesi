@@ -9,6 +9,7 @@ from .normalizer import (
     build_pipeline_pages,
     normalize_cisa_kev_json,
     normalize_feodo_csv,
+    normalize_nvd_json,
     normalize_sans_rss,
     parse_taxii_envelope,
     sha256_hex,
@@ -247,7 +248,24 @@ class CisaKevApiAdapter(BaseAdapter):
         return _single_fetch_batch(self.source, result, objects, stats)
 
 
+
+
+class NvdApiAdapter(BaseAdapter):
+    def collect(self, client: SafeHttpClient, registry: StableUuidV4Registry, limit: int = DEFAULT_ITEM_LIMIT, cursor=None, max_pages=1) -> CollectionBatch:
+        params = {"resultsPerPage": max(1, min(limit, 100))}
+        url = f"{self.source.endpoint_url}?{urlencode(params)}"
+        result = client.get(
+            url,
+            headers={"Accept": "application/json"},
+            min_interval_sec=self.source.min_interval_sec,
+            cooldown_sec=self.source.cooldown_sec,
+            allow_redirects=self.source.allow_redirects,
+        )
+        objects, stats = normalize_nvd_json(result.raw_bytes, registry=registry, limit=limit, return_stats=True)
+        return _single_fetch_batch(self.source, result, objects, stats)
+
 ADAPTER_MAP = {
+    "nvd_api": NvdApiAdapter,
     "mitre_taxii": MitreTaxiiAdapter,
     "feodo_osint": FeodoOsintAdapter,
     "sans_isc_rss": SansRssAdapter,

@@ -113,6 +113,21 @@ SOURCES = (
         min_interval_sec=5,
         cooldown_sec=60,
     ),
+    SourceConfig(
+        id=105,
+        code="nvd_api",
+        name="NVD National Vulnerability Database (CVE API 2.0)",
+        source_type="api",
+        adapter="nvd_api",
+        base_url="https://nvd.nist.gov/",
+        endpoint_url="https://services.nvd.nist.gov/rest/json/cves/2.0",
+        enabled=True,
+        fetch_interval_minutes=360,
+        redistribution_allowed=True,
+        store_raw_content=True,
+        min_interval_sec=6,
+        cooldown_sec=60,
+    ),
 )
 
 SOURCES_BY_CODE = {s.code: s for s in SOURCES}

@@ -882,3 +882,130 @@ def normalize_mitre_taxii(raw_bytes: bytes, limit: int = 10) -> list:
     """TAXII zarfindaki nesneleri kirpmadan doner; limit asiminda hata firlatir."""
     objs, _, _ = parse_taxii_envelope(raw_bytes, limit=limit)
     return objs
+
+def normalize_nvd_json(
+    raw_bytes: bytes,
+    registry: StableUuidV4Registry,
+    limit: int = 10,
+    return_stats: bool = False,
+):
+    """
+    NVD CVE API 2.0 JSON -> STIX 2.1 identity + vulnerability nesneleri.
+    - Hatali JSON veya eksik 'vulnerabilities' zarfinda ValueError firlatir.
+    - Gecerli NVD zarfinda vulnerabilities listesi bossa empty_valid doner.
+    """
+    if limit < 1:
+        raise ValueError("limit >= 1 olmalidir.")
+
+    payload = strict_json_loads(raw_bytes)
+    if not isinstance(payload, dict) or "vulnerabilities" not in payload:
+        raise ValueError("Gecersiz NVD JSON zarfi: 'vulnerabilities' alani eksik.")
+    vulns = payload.get("vulnerabilities")
+    if not isinstance(vulns, list):
+        raise ValueError("NVD 'vulnerabilities' alani liste olmalidir.")
+    if any(not isinstance(v, dict) for v in vulns):
+        raise ValueError("NVD 'vulnerabilities' icinde gecersiz kayit tipi var.")
+
+    if not vulns:
+        stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
+        return ([], stats) if return_stats else []
+
+    publisher = _build_publisher_identity(
+        registry=registry,
+        source_code="nvd_api",
+        publisher_key="publisher:nist_nvd",
+        name="National Vulnerability Database (NIST NVD)",
+        description="Official publisher of the NVD CVE 2.0 API.",
+    )
+    publisher_id = publisher["id"]
+
+    candidates = []
+    seen_cves = set()
+    skipped_invalid = 0
+    for wrapper in vulns:
+        cve = wrapper.get("cve") if isinstance(wrapper.get("cve"), dict) else None
+        if cve is None:
+            skipped_invalid += 1
+            continue
+        cve_id = str(cve.get("id", "")).strip().upper()
+        if not CVE_EXACT_RE.fullmatch(cve_id) or cve_id in seen_cves:
+            skipped_invalid += 1
+            continue
+        seen_cves.add(cve_id)
+
+        published_ts = parse_stix_timestamp(cve.get("published"))
+        modified_ts = parse_stix_timestamp(cve.get("lastModified"))
+        descs = cve.get("descriptions") if isinstance(cve.get("descriptions"), list) else []
+        en_desc = ""
+        for d in descs:
+            if isinstance(d, dict) and d.get("lang") == "en" and d.get("value"):
+                en_desc = clean_text(str(d["value"]), 1400)
+                break
+        if not en_desc and descs and isinstance(descs[0], dict):
+            en_desc = clean_text(str(descs[0].get("value", "")), 1400)
+        full_desc = en_desc or f"NVD vulnerability record for {cve_id}."
+
+        ext_refs = [
+            {"source_name": "cve", "external_id": cve_id},
+            {
+                "source_name": "NIST NVD",
+                "description": f"NVD Detail Page (https://nvd.nist.gov/vuln/detail/{cve_id})",
+            },
+        ]
+        content_basis = {
+            "cve_id": cve_id,
+            "description": full_desc,
+            "published_ts": published_ts,
+            "modified_ts": modified_ts,
+            "external_references": ext_refs,
+            "created_by_ref": publisher_id,
+        }
+        chash = sha256_hex(canonical_json_bytes(content_basis))
+        changed = registry.preview_changed("nvd_api", cve_id, "vulnerability", chash)
+        candidates.append(
+            {
+                "cve_id": cve_id,
+                "published_ts": published_ts,
+                "modified_ts": modified_ts,
+                "description": full_desc,
+                "ext_refs": ext_refs,
+                "chash": chash,
+                "changed": changed,
+            }
+        )
+
+    if not candidates:
+        raise ValueError("NVD zarfinda gecerli CVE kaydi bulunamadi.")
+
+    selected, total_available, changed_available = _select_prioritized(candidates, limit)
+    objects = [publisher]
+    for item in selected:
+        stix_id, created, modified, _ = registry.resolve_versioned_meta(
+            source_code="nvd_api",
+            external_key=item["cve_id"],
+            stix_type="vulnerability",
+            content_hash=item["chash"],
+            source_created=item["published_ts"],
+            source_modified=item["modified_ts"],
+        )
+        objects.append(
+            {
+                "type": "vulnerability",
+                "spec_version": STIX_SPEC_VERSION,
+                "id": stix_id,
+                "created_by_ref": publisher_id,
+                "created": created,
+                "modified": modified,
+                "name": item["cve_id"],
+                "description": item["description"],
+                "external_references": item["ext_refs"],
+            }
+        )
+
+    stats = {
+        "total_available": total_available,
+        "sampled_count": len(selected),
+        "skipped_invalid": skipped_invalid,
+        "changed_available": changed_available,
+    }
+    return (objects, stats) if return_stats else objects
