@@ -498,7 +498,14 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
 
 
     def test_09_nvd_pagination_and_incremental_last_mod(self):
-        gate = HostRateGate(self.rate_path, clock=lambda: 5000.0, sleep=lambda sec: None)
+        now_box = [5000.0]
+        def clock():
+            return now_box[0]
+        def fake_sleep(sec):
+            if sec and sec > 0:
+                now_box[0] += float(sec) + 1.0
+
+        gate = HostRateGate(self.rate_path, clock=clock, sleep=fake_sleep)
         try:
             src = SOURCES_BY_CODE["nvd_api"]
             seen_urls = []
@@ -521,15 +528,15 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
 
             def nvd_opener(req, timeout, allow_redirects):
                 seen_urls.append(req.full_url)
-                idx = "0"
+                idx_val = "0"
                 if "startIndex=1" in req.full_url:
-                    idx = "1"
+                    idx_val = "1"
                 elif "startIndex=2" in req.full_url:
-                    idx = "2"
-                body = json.dumps(page_map[idx]).encode("utf-8")
+                    idx_val = "2"
+                body = json.dumps(page_map[idx_val]).encode("utf-8")
                 return _FakeResp(body, url=req.full_url, ctype="application/json")
 
-            client = SafeHttpClient(gate, opener_factory=nvd_opener, clock=lambda: 5000.0, sleep=lambda sec: None)
+            client = SafeHttpClient(gate, opener_factory=nvd_opener, clock=clock, sleep=fake_sleep)
 
             # 1. tur: max_pages=1 -> startIndex=0 alir, nvd_start_index=1 kaydeder
             r1 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
@@ -537,6 +544,9 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             st1 = self.pipeline.get_source_sync_state(src)
             self.assertEqual(st1["nvd_start_index"], 1)
             self.assertIsNotNone(st1["nvd_last_mod_end"])
+
+            # Cooldown penceresini gecir ki r2 beklemeden ilerlesin
+            now_box[0] += 120.0
 
             # 2. tur: max_pages=2 -> startIndex=1 ve startIndex=2 alir, bitince 0'a sifirlar
             r2 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=2, force=True)
