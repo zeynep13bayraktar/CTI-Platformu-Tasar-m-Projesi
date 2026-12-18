@@ -115,7 +115,6 @@ def _advance_stix_timestamp(prev_ts: str, min_ts: str) -> str:
     min_dt = datetime.fromisoformat(min_ts.replace("Z", "+00:00"))
     floor_dt = max(prev_dt + timedelta(milliseconds=1), min_dt)
     chosen = max(now_dt, floor_dt)
-    # Milisaniye hassasiyetinde prev_ts ile esit kalmamasini garantile
     if format_dt_stix(chosen) <= prev_ts:
         chosen = prev_dt + timedelta(milliseconds=1)
     return format_dt_stix(chosen)
@@ -179,7 +178,6 @@ class StableUuidV4Registry:
             for col in ("first_normalized_at", "created_at", "last_modified_at", "last_content_hash"):
                 if col not in cols:
                     self.db.execute(f"ALTER TABLE stix_id_registry ADD COLUMN {col} TEXT")
-            # Eski cisa_rss kayitlarini kimlik kaybi olmadan sans_isc_rss koduna tasi
             self._migrate_source_code("cisa_rss", "sans_isc_rss")
 
     def _migrate_source_code(self, old_code: str, new_code: str):
@@ -351,6 +349,11 @@ def build_pipeline_pages(objects: list, page_size: int = MAX_PAGE_OBJECTS) -> li
     return pages
 
 
+def _looks_like_html_or_xml(text: str) -> bool:
+    sample = text.lstrip()[:256].lower()
+    return sample.startswith(("<!doctype html", "<html", "<head", "<body", "<script", "<?xml", "<rss", "<feed"))
+
+
 def normalize_feodo_csv(
     raw_bytes: bytes,
     registry: StableUuidV4Registry,
@@ -359,25 +362,39 @@ def normalize_feodo_csv(
 ):
     """
     abuse.ch Feodo Tracker CSV -> STIX 2.1 identity + indicator nesneleri.
+    - Gecersiz/hatali CSV biciminde ValueError firlatir (empty_valid ile karistirilmaz).
+    - Gecerli CSV ama satir/IP yoksa bos liste + empty_valid doner.
     - c2_status alanini korur (offline/belirsiz kayda asla Active demez).
-    - Ayni IP'nin farkli port ve malware ailelerini tekil IP kanitinda birlestirir.
-    - Eksik tarihlerde sabit 2024 uydurmaz.
     """
     if limit < 1:
         raise ValueError("limit >= 1 olmalidir.")
 
     text = raw_bytes.decode("utf-8-sig", errors="replace")
-    data_lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if _looks_like_html_or_xml(text):
+        raise ValueError("Feodo CSV yerine beklenmeyen HTML/XML icerigi alindi.")
+
+    lines_with_comments = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    has_feodo_header_comment = any(ln.lower().startswith("# feodo tracker") for ln in lines_with_comments)
+    data_lines = [ln for ln in lines_with_comments if not ln.startswith("#")]
+
     if not data_lines:
-        return ([], {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}) if return_stats else []
+        if has_feodo_header_comment:
+            stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
+            return ([], stats) if return_stats else []
+        raise ValueError("Gecersiz veya bos Feodo CSV icerigi.")
 
     raw_rows = []
     first_lower = data_lines[0].lower()
-    if "dst_ip" in first_lower or "ip" in first_lower:
+    header_cols = [c.strip().strip('"').lower() for c in next(csv.reader([data_lines[0]]))]
+    has_known_header = any(col in {"dst_ip", "ip_address", "ip", "first_seen", "first_seen_utc", "malware", "c2_status"} for col in header_cols)
+
+    if has_known_header or "dst_ip" in first_lower:
         reader = csv.DictReader(io.StringIO("\n".join(data_lines)))
         for row in reader:
             cleaned = {str(k).strip().strip('"').lower(): str(v).strip().strip('"') for k, v in row.items() if k}
             ip_val = cleaned.get("dst_ip") or cleaned.get("ip_address") or cleaned.get("ip")
+            if ip_val is None and not has_feodo_header_comment:
+                raise ValueError("Feodo CSV baslik satirinda IP sutunu bulunamadi.")
             raw_rows.append(
                 {
                     "ip": ip_val or "",
@@ -390,11 +407,11 @@ def normalize_feodo_csv(
             )
     else:
         for ln in data_lines:
-            parts = [p.strip().strip('"') for p in ln.split(",")]
-            if parts:
-                raw_rows.append({"ip": parts[0], "port": "", "c2_status": "", "malware": "", "first_seen": "", "last_online": ""})
+            parts = [p.strip().strip('"') for p in next(csv.reader([ln]))] if ln else []
+            if len(parts) != 1:
+                raise ValueError(f"Gecersiz Feodo CSV satiri: {ln[:120]}")
+            raw_rows.append({"ip": parts[0], "port": "", "c2_status": "", "malware": "", "first_seen": "", "last_online": ""})
 
-    # Ayni IP'nin farkli port, malware ve c2_status kanitlarini birlestir
     aggregated = {}
     skipped_invalid = 0
     for rec in raw_rows:
@@ -421,6 +438,8 @@ def normalize_feodo_csv(
             bucket["last_online"].append(lo)
 
     if not aggregated:
+        if skipped_invalid > 0 and not has_feodo_header_comment:
+            raise ValueError("Feodo CSV icinde gecerli IPv4 kaydi bulunamadi; tum satirlar hatali.")
         stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": skipped_invalid, "changed_available": 0}
         return ([], stats) if return_stats else []
 
@@ -531,21 +550,40 @@ def normalize_sans_rss(
 ):
     """
     SANS ISC RSS XML -> STIX 2.1 identity + report nesneleri.
-    - Kaynak/yayimci adi dinamik okunur (varsayilan SANS Internet Storm Center).
-    - Metinde gecen CVE'ler external_references icinde source_name='cve' ile baglanir.
-    - limit=1 olsa bile 1 report + bagli publisher identity uretilir.
-    - Eksik pubDate icin sabit 2024 uydurulmaz.
+    - Gecerli RSS/Atom XML degilse veya HTML donerse ET.ParseError / ValueError firlatir.
+    - Gecerli RSS/Atom beslemesinde oge yoksa bos liste + empty_valid doner.
     """
     if limit < 1:
         raise ValueError("limit >= 1 olmalidir.")
 
     root = ET.fromstring(raw_bytes)
+    root_local = root.tag.rsplit("}", 1)[-1].lower()
+    if root_local not in ("rss", "rdf", "feed"):
+        raise ValueError(f"Beklenmeyen RSS/Atom kok etiketi: {root.tag}")
+
     items = root.findall(".//item")
     if not items:
-        stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
-        return ([], stats) if return_stats else []
+        # Atom <entry> destegi
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        entries = root.findall(".//atom:entry", ns) or root.findall(".//{http://www.w3.org/2005/Atom}entry")
+        if entries:
+            items = entries
+        elif root_local == "feed":
+            stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
+            return ([], stats) if return_stats else []
+        else:
+            channel = root.find("./channel")
+            if channel is not None:
+                stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
+                return ([], stats) if return_stats else []
+            raise ValueError("RSS beslemesinde channel veya item bulunamadi.")
 
-    feed_title = clean_text(root.findtext("./channel/title") or "SANS Internet Storm Center", max_len=160)
+    feed_title = clean_text(
+        root.findtext("./channel/title")
+        or root.findtext("{http://www.w3.org/2005/Atom}title")
+        or "SANS Internet Storm Center",
+        max_len=160,
+    )
     publisher = _build_publisher_identity(
         registry=registry,
         source_code="sans_isc_rss",
@@ -559,12 +597,31 @@ def normalize_sans_rss(
     seen_keys = set()
     skipped_invalid = 0
     for item in items:
-        title = clean_text(item.findtext("title") or "", max_len=240)
-        link = (item.findtext("link") or "").strip()
-        guid = (item.findtext("guid") or link or title).strip()
-        raw_pub = item.findtext("pubDate")
+        title = clean_text(
+            item.findtext("title") or item.findtext("{http://www.w3.org/2005/Atom}title") or "",
+            max_len=240,
+        )
+        link_el = item.find("{http://www.w3.org/2005/Atom}link")
+        atom_href = link_el.attrib.get("href", "") if link_el is not None else ""
+        link = (item.findtext("link") or atom_href or "").strip()
+        guid = (
+            item.findtext("guid")
+            or item.findtext("{http://www.w3.org/2005/Atom}id")
+            or link
+            or title
+        ).strip()
+        raw_pub = (
+            item.findtext("pubDate")
+            or item.findtext("{http://www.w3.org/2005/Atom}published")
+            or item.findtext("{http://www.w3.org/2005/Atom}updated")
+        )
         pub_ts = parse_stix_timestamp(raw_pub)
-        raw_desc = item.findtext("description") or ""
+        raw_desc = (
+            item.findtext("description")
+            or item.findtext("{http://www.w3.org/2005/Atom}summary")
+            or item.findtext("{http://www.w3.org/2005/Atom}content")
+            or ""
+        )
         desc_clean = clean_text(raw_desc or title, max_len=1400)
 
         if not title or not guid or guid in seen_keys:
@@ -608,7 +665,9 @@ def normalize_sans_rss(
         )
 
     if not candidates:
-        stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": skipped_invalid, "changed_available": 0}
+        if skipped_invalid > 0:
+            raise ValueError("RSS ogelerinde gecerli baslik veya kimlik bulunamadi.")
+        stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
         return ([], stats) if return_stats else []
 
     selected, total_available, changed_available = _select_prioritized(candidates, limit)
@@ -648,7 +707,6 @@ def normalize_sans_rss(
     return (objects, stats) if return_stats else objects
 
 
-# Eski import uyumlulugu icin takma ad
 normalize_cisa_rss = normalize_sans_rss
 
 
@@ -660,19 +718,27 @@ def normalize_cisa_kev_json(
 ):
     """
     CISA KEV JSON API -> STIX 2.1 identity + vulnerability nesneleri.
-    - Icerik degisikliginde (or. requiredAction) modified ilerleyerek yeni surum uretir.
-    - Eksik dateAdded durumunda sabit 2024 uydurmaz.
+    - Hatali JSON veya eksik/hatali KEV zarfinda ValueError firlatir.
+    - Gecerli KEV zarfinda vulnerabilities listesi bossa empty_valid doner.
     """
     if limit < 1:
         raise ValueError("limit >= 1 olmalidir.")
 
     payload = strict_json_loads(raw_bytes)
-    vulns = payload.get("vulnerabilities", []) if isinstance(payload, dict) else []
+    if not isinstance(payload, dict) or "vulnerabilities" not in payload:
+        raise ValueError("Gecersiz CISA KEV JSON zarfi: 'vulnerabilities' alani eksik.")
+    vulns = payload.get("vulnerabilities")
     if not isinstance(vulns, list):
-        raise ValueError("CISA KEV vulnerabilities listesi bulunamadi.")
+        raise ValueError("CISA KEV 'vulnerabilities' alani liste olmalidir.")
+    if any(not isinstance(v, dict) for v in vulns):
+        raise ValueError("CISA KEV 'vulnerabilities' icinde gecersiz kayit tipi var.")
+
+    if not vulns:
+        stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": 0, "changed_available": 0}
+        return ([], stats) if return_stats else []
 
     sorted_vulns = sorted(
-        (v for v in vulns if isinstance(v, dict) and v.get("cveID")),
+        vulns,
         key=lambda x: (str(x.get("dateAdded", "")), str(x.get("cveID", ""))),
         reverse=True,
     )
@@ -745,8 +811,7 @@ def normalize_cisa_kev_json(
         )
 
     if not candidates:
-        stats = {"total_available": 0, "sampled_count": 0, "skipped_invalid": skipped_invalid, "changed_available": 0}
-        return ([], stats) if return_stats else []
+        raise ValueError("CISA KEV zarfinda gecerli CVE kaydi bulunamadi.")
 
     selected, total_available, changed_available = _select_prioritized(candidates, limit)
     objects = [publisher]
@@ -785,7 +850,7 @@ def normalize_cisa_kev_json(
 def parse_taxii_envelope(raw_bytes: bytes, limit: int = MAX_PAGE_OBJECTS) -> tuple:
     """
     TAXII 2.1 zarfini kati kurallarla ayristirir; (objects, more, next_token) doner.
-    more=True ise gecerli next token ve bos olmayan objects zorunludur.
+    Sunucu istenen limitten fazla nesne donerse veri kaybi olmamasi icin hata firlatir.
     """
     if limit < 1:
         raise ValueError("limit >= 1 olmalidir.")
@@ -795,6 +860,10 @@ def parse_taxii_envelope(raw_bytes: bytes, limit: int = MAX_PAGE_OBJECTS) -> tup
     objs = env.get("objects", [])
     if not isinstance(objs, list) or not all(isinstance(o, dict) for o in objs):
         raise ValueError("TAXII objects dizisi gecersiz.")
+    if len(objs) > limit:
+        raise ValueError(
+            f"TAXII sunucusu istenen limitten ({limit}) fazla nesne ({len(objs)}) dondurdu; cursor ilerletilmedi."
+        )
     more = env.get("more", False)
     if type(more) is not bool:
         raise ValueError("Gecersiz TAXII more alani.")
@@ -806,10 +875,10 @@ def parse_taxii_envelope(raw_bytes: bytes, limit: int = MAX_PAGE_OBJECTS) -> tup
             raise ValueError("TAXII more=true ancak bos sayfa dondu.")
     else:
         next_token = None
-    return objs[:limit], more, next_token
+    return objs, more, next_token
 
 
 def normalize_mitre_taxii(raw_bytes: bytes, limit: int = 10) -> list:
-    """Geriye donuk uyumluluk icin TAXII nesnelerini liste olarak doner."""
+    """TAXII zarfindaki nesneleri kirpmadan doner; limit asiminda hata firlatir."""
     objs, _, _ = parse_taxii_envelope(raw_bytes, limit=limit)
     return objs

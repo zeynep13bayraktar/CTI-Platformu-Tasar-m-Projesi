@@ -1,5 +1,6 @@
 """Otomatik veri toplama modulu icin birim, STIX 2.1, surumleme, atomik lease, export ve sozlesme testleri."""
 import io
+import xml.etree.ElementTree as ET
 import json
 import tempfile
 import unittest
@@ -417,7 +418,7 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             # Gecerli bos kaynak -> empty_valid, failed degil ve interval beklemesine girer
             empty_client = SafeHttpClient(
                 gate,
-                opener_factory=lambda req, timeout, allow_redirects: _FakeResp(b"# empty blocklist\n", url=req.full_url),
+                opener_factory=lambda req, timeout, allow_redirects: _FakeResp(b"# Feodo Tracker IP Blocklist\n", url=req.full_url),
                 clock=clock,
                 sleep=sleep,
             )
@@ -428,6 +429,70 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             self.assertEqual(compute_exit_code(res_empty), 0)
             self.assertFalse(is_source_due(self.pipeline, src, now + timedelta(minutes=5), force=False))
             self.assertTrue(is_source_due(self.pipeline, src, now + timedelta(minutes=src.fetch_interval_minutes + 1), force=False))
+        finally:
+            gate.close()
+
+
+    def test_08_invalid_formats_fail_and_taxii_overflow_blocks_cursor(self):
+        # 1) Hatali JSON, HTML/XML ve bozuk CSV empty_valid degil hata uretmeli
+        with self.assertRaises(ValueError):
+            normalize_cisa_kev_json(b"{bozuk-json", self.registry, limit=5)
+        with self.assertRaises(ValueError):
+            normalize_cisa_kev_json(b'{"other_key": []}', self.registry, limit=5)
+        with self.assertRaises(ValueError):
+            normalize_sans_rss(b"<html><body>Not RSS</body></html>", self.registry, limit=5)
+        with self.assertRaises(ValueError):
+            normalize_sans_rss(b"<svg><circle r='5'/></svg>", self.registry, limit=5)
+        with self.assertRaises(ValueError):
+            normalize_feodo_csv(b"<html><body>403 Forbidden</body></html>", self.registry, limit=5)
+        with self.assertRaises(ValueError):
+            normalize_feodo_csv(b"kolon1,kolon2\n198.51.100.10,443\n", self.registry, limit=5)
+
+        # 2) TAXII limitten fazla nesne donerse veri kaybi yerine hata vermeli ve cursor ilerlememeli
+        gate = HostRateGate(self.rate_path, clock=lambda: 2000.0, sleep=lambda sec: None)
+        try:
+            src = SOURCES_BY_CODE["mitre_taxii"]
+            two_objs = [
+                json.loads(SAMPLE_MITRE_TAXII)["objects"][0],
+                {
+                    "type": "attack-pattern",
+                    "spec_version": "2.1",
+                    "id": "attack-pattern--01a5a209-b94c-450b-b7f9-946497d91056",
+                    "created": "2020-01-01T00:00:00.000Z",
+                    "modified": "2024-01-01T00:00:00.000Z",
+                    "name": "Second Technique",
+                },
+            ]
+            overflow_body = json.dumps({"more": True, "next": "cursor-should-not-save", "objects": two_objs}).encode("utf-8")
+            client = SafeHttpClient(
+                gate,
+                opener_factory=lambda req, timeout, allow_redirects: _FakeResp(overflow_body, url=req.full_url, ctype="application/taxii+json"),
+                clock=lambda: 2000.0,
+                sleep=lambda sec: None,
+            )
+            res = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
+            self.assertEqual(res[0]["status"], "failed")
+            self.assertIsNone(self.pipeline.get_source_sync_state(src)["taxii_cursor"])
+
+            # 3) batch.pages bos (empty_valid) iken bile suresi dolmus/bekleyen isler kurtarilmali
+            feodo_src = SOURCES_BY_CODE["feodo_osint"]
+            objs = normalize_feodo_csv(SAMPLE_FEODO_CSV, self.registry, limit=1)
+            raw_text, digest, _ = build_pipeline_pages(objs)[0]
+            self.pipeline.collect_page(feodo_src, raw_text, digest, feodo_src.endpoint_url)
+            claimed = self.pipeline.claim_validation(limit=1, lease_seconds=60)[0]
+            past = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
+            self.pipeline.db.execute("UPDATE stix_ingestion_items SET lease_expires_at = ? WHERE id = ?", (past, claimed["item_id"]))
+
+            empty_feodo_client = SafeHttpClient(
+                gate,
+                opener_factory=lambda req, timeout, allow_redirects: _FakeResp(b"# Feodo Tracker IP Blocklist\n", url=req.full_url),
+                clock=lambda: 2050.0,
+                sleep=lambda sec: None,
+            )
+            r_empty_rec = run_cycle(self.pipeline, empty_feodo_client, self.registry, sources=[feodo_src], limit=5, force=True)
+            self.assertEqual(r_empty_rec[0]["status"], "empty_valid")
+            self.assertEqual(r_empty_rec[0]["recovered"]["validated_stage"], 1)
+            self.assertEqual(r_empty_rec[0]["recovered"]["imported_stage"], 1)
         finally:
             gate.close()
 

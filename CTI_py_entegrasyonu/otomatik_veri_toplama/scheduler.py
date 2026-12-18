@@ -97,7 +97,17 @@ def run_cycle(
                         next_cursor=batch.next_cursor,
                         more=batch.has_more,
                     )
-                    pipeline.record_source_check(source, outcome="empty_valid", changed=False, succeeded=True, evidence=ev)
+                    src_db_id = pipeline._source_db_id(source)
+                    rec_val = pipeline.run_validation_worker(limit=100, source_id=src_db_id)
+                    rec_imp = pipeline.run_import_worker(limit=100, source_id=src_db_id)
+                    recovered_total = rec_val["processed"] + rec_imp["processed"]
+                    pipeline.record_source_check(
+                        source,
+                        outcome="empty_valid",
+                        changed=(recovered_total > 0),
+                        succeeded=True,
+                        evidence=ev,
+                    )
                     if source.source_type == "taxii":
                         pipeline.save_taxii_cursor(source, batch.next_cursor, batch.has_more)
                     results.append(
@@ -108,6 +118,10 @@ def run_cycle(
                             "attempts": batch.attempts,
                             "object_count": 0,
                             "stats": batch.stats,
+                            "recovered": {
+                                "validated_stage": rec_val["processed"],
+                                "imported_stage": rec_imp["processed"],
+                            },
                         }
                     )
                     continue
