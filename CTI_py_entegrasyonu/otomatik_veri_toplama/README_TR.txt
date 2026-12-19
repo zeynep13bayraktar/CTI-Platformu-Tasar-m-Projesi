@@ -1,11 +1,12 @@
 CTI PLATFORMU - OTOMATIK VERI TOPLAMA VE STIX 2.1 NORMALIZASYON MODULU (v1.1)
 
 Kapsam:
-1. Veri kaynaklari (yerel SQLite ID 101..104; PostgreSQL data_sources 1..4 ile cakismaz):
+1. Veri kaynaklari (yerel SQLite ID 101..105; PostgreSQL data_sources 1..5 ile cakismaz):
    - mitre_taxii  (101): MITRE ATT&CK Enterprise (TAXII 2.1, artimli more/next, redistribution_allowed=False)
    - feodo_osint  (102): abuse.ch Feodo Tracker (OSINT CSV, c2_status + coklu port/malware birlestirme)
    - sans_isc_rss (103): SANS Internet Storm Center (RSS XML, CVE external_references baglantisi)
    - cisa_kev_api (104): CISA Known Exploited Vulnerabilities (JSON API)
+  - nvd_api      (105): NIST NVD CVE API 2.0 (startIndex/totalResults sayfalama + 120 gunluk artimli lastMod penceresi)
 2. STIX 2.1 normalizasyonu (normalizer.py):
    - stix2-validator==3.3.2 ile 0 hata / 0 uyari.
    - Sabit id ve created, degismeyen icerikte sabit modified, icerik degisikliginde ilerleyen modified.
@@ -16,6 +17,7 @@ Kapsam:
    - Collector-Validator-Importer yerel staging + atomik lease kontrolu (id + asama + token + sure).
    - Ham HTTP kaniti (raw_fetch_evidence) ile normalizasyon zarfi (raw_documents) ayrilmistir.
    - Kaynak basina last_attempt_at, last_success_check_at ve last_change_at ayri tutulur.
+  - NVD sayfalama durumu (nvd_start_index, nvd_last_mod_end, nvd_window_end) source_sync_state tablosunda kalici saklanir.
    - PostgresRpcBridge.collect_taxii_page yalnizca mitre_taxii icin izinlidir.
    - redistribution_allowed yerel --export-stix filtresidir; PostgreSQL yayin onayi yerine gecmez.
 

@@ -86,6 +86,8 @@ def run_cycle(
                     max_pages=max_pages,
                     start_index=sync_state.get("nvd_start_index", 0),
                     last_mod_start=sync_state.get("nvd_last_mod_end"),
+                    window_end=sync_state.get("nvd_window_end"),
+                    now_dt=now_dt,
                 )
             else:
                 batch = adapter.collect(
@@ -122,7 +124,12 @@ def run_cycle(
                     if source.source_type == "taxii":
                         pipeline.save_taxii_cursor(source, batch.next_cursor, batch.has_more)
                     if source.code == "nvd_api":
-                        pipeline.save_nvd_sync_state(source, batch.next_start_index, batch.last_mod_end)
+                        pipeline.save_nvd_sync_state(
+                            source,
+                            batch.next_start_index,
+                            batch.last_mod_end,
+                            batch.window_end,
+                        )
                     results.append(
                         {
                             "source": source.code,
@@ -146,11 +153,16 @@ def run_cycle(
             outcome = pipeline.ingest_pages(source=source, pages=batch.pages, original_url=batch.request_url)
             final_status = outcome["final_status"]
 
-            # TAXII devam anahtari yalnizca sayfa basariyla kuyruga alindiktan sonra saklanir
-            if source.source_type == "taxii" and final_status in ("completed", "no_changes", "partial", "running"):
+            # TAXII ve NVD ilerleme bilgisi yalnizca tam basarida (completed / no_changes) guncellenir
+            if source.source_type == "taxii" and final_status in ("completed", "no_changes"):
                 pipeline.save_taxii_cursor(source, batch.next_cursor, batch.has_more)
-            if source.code == "nvd_api" and final_status in ("completed", "no_changes", "partial", "running"):
-                pipeline.save_nvd_sync_state(source, batch.next_start_index, batch.last_mod_end)
+            if source.code == "nvd_api" and final_status in ("completed", "no_changes"):
+                pipeline.save_nvd_sync_state(
+                    source,
+                    batch.next_start_index,
+                    batch.last_mod_end,
+                    batch.window_end,
+                )
 
             results.append(
                 {

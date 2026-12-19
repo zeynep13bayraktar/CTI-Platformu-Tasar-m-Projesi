@@ -70,7 +70,10 @@ CREATE TABLE IF NOT EXISTS source_sync_state (
     last_change_at TEXT,
     last_outcome TEXT,
     taxii_cursor TEXT,
-    taxii_more INTEGER NOT NULL DEFAULT 0 CHECK(taxii_more IN (0, 1))
+    taxii_more INTEGER NOT NULL DEFAULT 0 CHECK(taxii_more IN (0, 1)),
+    nvd_start_index INTEGER NOT NULL DEFAULT 0,
+    nvd_last_mod_end TEXT,
+    nvd_window_end TEXT
 );
 
 CREATE TABLE IF NOT EXISTS collection_runs (
@@ -194,6 +197,8 @@ class LocalStagingPipeline:
             self.db.execute("ALTER TABLE source_sync_state ADD COLUMN nvd_start_index INTEGER NOT NULL DEFAULT 0")
         if "nvd_last_mod_end" not in cols:
             self.db.execute("ALTER TABLE source_sync_state ADD COLUMN nvd_last_mod_end TEXT")
+        if "nvd_window_end" not in cols:
+            self.db.execute("ALTER TABLE source_sync_state ADD COLUMN nvd_window_end TEXT")
     def _begin_immediate(self):
         self.db.execute("BEGIN IMMEDIATE")
 
@@ -311,7 +316,7 @@ class LocalStagingPipeline:
         src_id = self._source_db_id(source)
         row = self.db.execute(
             "SELECT last_attempt_at, last_success_check_at, last_change_at, last_outcome, "
-            "taxii_cursor, taxii_more, nvd_start_index, nvd_last_mod_end "
+            "taxii_cursor, taxii_more, nvd_start_index, nvd_last_mod_end, nvd_window_end "
             "FROM source_sync_state WHERE source_id = ?",
             (src_id,),
         ).fetchone()
@@ -325,6 +330,7 @@ class LocalStagingPipeline:
                 "taxii_more": False,
                 "nvd_start_index": 0,
                 "nvd_last_mod_end": None,
+                "nvd_window_end": None,
             }
         return {
             "last_attempt_at": row["last_attempt_at"],
@@ -335,17 +341,25 @@ class LocalStagingPipeline:
             "taxii_more": bool(row["taxii_more"]),
             "nvd_start_index": int(row["nvd_start_index"] or 0),
             "nvd_last_mod_end": row["nvd_last_mod_end"],
+            "nvd_window_end": row["nvd_window_end"],
         }
 
-    def save_nvd_sync_state(self, source: SourceConfig, start_index: int, last_mod_end: str = None):
+    def save_nvd_sync_state(
+        self,
+        source: SourceConfig,
+        start_index: int,
+        last_mod_end: str = None,
+        window_end: str = None,
+    ):
         src_id = self._source_db_id(source)
         self._begin_immediate()
         try:
             self.db.execute("INSERT OR IGNORE INTO source_sync_state (source_id, taxii_more) VALUES (?, 0)", (src_id,))
             self.db.execute(
                 "UPDATE source_sync_state SET nvd_start_index = ?, "
-                "nvd_last_mod_end = COALESCE(?, nvd_last_mod_end) WHERE source_id = ?",
-                (max(0, int(start_index)), last_mod_end, src_id),
+                "nvd_last_mod_end = COALESCE(?, nvd_last_mod_end), "
+                "nvd_window_end = ? WHERE source_id = ?",
+                (max(0, int(start_index)), last_mod_end, window_end, src_id),
             )
             self.db.execute("COMMIT")
         except Exception:

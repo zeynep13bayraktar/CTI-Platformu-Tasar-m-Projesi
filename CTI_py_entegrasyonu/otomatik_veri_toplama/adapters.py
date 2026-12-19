@@ -53,6 +53,7 @@ class CollectionBatch:
     empty_valid: bool = False
     next_start_index: int = 0
     last_mod_end: str = None
+    window_end: str = None
     stats: dict = field(default_factory=dict)
 
 
@@ -282,25 +283,52 @@ class NvdApiAdapter(BaseAdapter):
         max_pages: int = DEFAULT_MAX_PAGES,
         start_index: int = 0,
         last_mod_start: str = None,
+        window_end: str = None,
+        now_dt=None,
     ) -> CollectionBatch:
         page_size = max(1, min(int(limit or DEFAULT_ITEM_LIMIT), 100))
-        now_dt = datetime.now(timezone.utc)
+        if now_dt is None:
+            now_dt = datetime.now(timezone.utc)
+        else:
+            now_dt = now_dt.replace(tzinfo=timezone.utc) if now_dt.tzinfo is None else now_dt.astimezone(timezone.utc)
+
         cur_index = max(0, int(start_index or 0))
         saved_mod_dt = self._parse_iso(last_mod_start)
+        saved_window_end_dt = self._parse_iso(window_end)
 
-        # 120 gunu asan gecmis kirpilmadan ardisik pencereye bolunur
+        # Tarih araligi bilgisi bulunmayan veya bozuk olan eski artimli offset degerleri sifirlanir
+        if saved_mod_dt is not None:
+            if cur_index > 0:
+                if (
+                    saved_window_end_dt is None
+                    or saved_window_end_dt < saved_mod_dt
+                    or (saved_window_end_dt - saved_mod_dt) > timedelta(days=self.MAX_WINDOW_DAYS)
+                ):
+                    cur_index = 0
+                    saved_window_end_dt = None
+            else:
+                saved_window_end_dt = None
+        else:
+            if last_mod_start is not None and str(last_mod_start).strip() != "":
+                cur_index = 0
+            saved_window_end_dt = None
+
         window_start_dt = saved_mod_dt
         window_end_dt = None
         if window_start_dt is not None:
-            max_end_dt = window_start_dt + timedelta(days=self.MAX_WINDOW_DAYS)
-            window_end_dt = min(now_dt, max_end_dt)
-            if window_end_dt < window_start_dt:
-                window_end_dt = window_start_dt
+            if cur_index > 0 and saved_window_end_dt is not None:
+                window_end_dt = saved_window_end_dt
+            else:
+                max_end_dt = window_start_dt + timedelta(days=self.MAX_WINDOW_DAYS)
+                window_end_dt = min(now_dt, max_end_dt)
+                if window_end_dt < window_start_dt:
+                    window_end_dt = window_start_dt
 
         mod_start_param = self._fmt_nvd(window_start_dt) if window_start_dt is not None else None
         mod_end_param = self._fmt_nvd(window_end_dt) if window_end_dt is not None else None
 
         seen_indices = set()
+        seen_cves = set()
         pages_fetched = 0
         all_objects = []
         all_pages = []
@@ -311,8 +339,8 @@ class NvdApiAdapter(BaseAdapter):
         total_results = 0
         has_more = False
         next_index = cur_index
-        # Sayfalama bitmeden nvd_last_mod_end ilerletilmez
         committed_last_mod_end = last_mod_start
+        committed_window_end = mod_end_param if (cur_index > 0 and mod_end_param) else None
 
         while pages_fetched < max(1, int(max_pages or 1)):
             if cur_index in seen_indices:
@@ -339,8 +367,22 @@ class NvdApiAdapter(BaseAdapter):
             if not isinstance(raw_payload, dict) or not isinstance(raw_payload.get("vulnerabilities"), list):
                 raise ValueError("Gecersiz NVD API yaniti: 'vulnerabilities' listesi eksik.")
 
+            if "startIndex" not in raw_payload:
+                raise ValueError("Gecersiz NVD API yaniti: 'startIndex' alani eksik.")
+            resp_start_index = raw_payload["startIndex"]
+            if isinstance(resp_start_index, bool) or not isinstance(resp_start_index, int) or resp_start_index != cur_index:
+                raise ValueError(
+                    f"NVD API beklenmeyen startIndex dondurdu: beklenen={cur_index}, gelen={resp_start_index!r}"
+                )
+
+            if "totalResults" not in raw_payload:
+                raise ValueError("Gecersiz NVD API yaniti: 'totalResults' alani eksik.")
+            raw_total = raw_payload["totalResults"]
+            if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
+                raise ValueError(f"Gecersiz NVD API 'totalResults' degeri: {raw_total!r}")
+
             vulns = raw_payload["vulnerabilities"]
-            total_results = int(raw_payload.get("totalResults") or 0)
+            total_results = raw_total
             received_count = len(vulns)
 
             if received_count > page_size:
@@ -356,9 +398,30 @@ class NvdApiAdapter(BaseAdapter):
                 has_more = False
                 next_index = 0
                 committed_last_mod_end = mod_end_param if mod_end_param else self._fmt_nvd(now_dt)
+                committed_window_end = None
                 break
 
+            if total_results == 0:
+                raise ValueError("NVD API totalResults=0 iken kayit dondurdu.")
+
             objects, stats = normalize_nvd_json(result.raw_bytes, registry=registry, limit=page_size, return_stats=True)
+            if stats.get("skipped_invalid", 0) > 0:
+                raise ValueError(
+                    f"NVD API sayfasinda gecersiz veya tekrarlanan kayit tespit edildi (skipped_invalid={stats['skipped_invalid']}); ilerleme guncellenmedi."
+                )
+
+            page_cves = [obj["name"] for obj in objects if obj.get("type") == "vulnerability"]
+            if len(page_cves) != received_count:
+                raise ValueError(
+                    f"NVD API sayfa kayit sayisi uyusmuyor: gelen={received_count}, normalize={len(page_cves)}"
+                )
+            dup_cve = next((c for c in page_cves if c in seen_cves), None)
+            if dup_cve is not None:
+                raise ValueError(
+                    f"NVD API sayfalar arasi tekrarlanan CVE dondurdu ({dup_cve}); ilerleme guncellenmedi."
+                )
+            seen_cves.update(page_cves)
+
             total_available += stats["total_available"]
             skipped_invalid += stats["skipped_invalid"]
             changed_available += stats["changed_available"]
@@ -386,10 +449,13 @@ class NvdApiAdapter(BaseAdapter):
                 has_more = True
                 next_index = advanced
                 cur_index = advanced
+                committed_last_mod_end = last_mod_start
+                committed_window_end = mod_end_param
             else:
                 has_more = False
                 next_index = 0
                 committed_last_mod_end = mod_end_param if mod_end_param else self._fmt_nvd(now_dt)
+                committed_window_end = None
                 break
 
         stats_summary = {
@@ -403,10 +469,11 @@ class NvdApiAdapter(BaseAdapter):
             "total_results": total_results if last_result else 0,
             "last_mod_start_date": mod_start_param,
             "last_mod_end_date": committed_last_mod_end,
+            "window_end_date": committed_window_end,
         }
         empty_valid = (
             len(all_pages) == 0
-            and total_results == 0
+            and total_results <= cur_index
             and last_result is not None
             and last_result.status == 200
         )
@@ -424,6 +491,7 @@ class NvdApiAdapter(BaseAdapter):
             empty_valid=empty_valid,
             next_start_index=next_index,
             last_mod_end=committed_last_mod_end,
+            window_end=committed_window_end,
         )
 ADAPTER_MAP = {
     "nvd_api": NvdApiAdapter,

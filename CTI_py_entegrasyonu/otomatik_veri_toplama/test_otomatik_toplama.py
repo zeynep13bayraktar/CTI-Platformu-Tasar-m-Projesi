@@ -521,15 +521,15 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
                 }
 
             page_map = {
-                "0": {"totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10001", "First CVE")]},
-                "1": {"totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10002", "Second CVE")]},
-                "2": {"totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10003", "Third CVE")]},
+                "0": {"startIndex": 0, "totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10001", "First CVE")]},
+                "1": {"startIndex": 1, "totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10002", "Second CVE")]},
+                "2": {"startIndex": 2, "totalResults": 3, "vulnerabilities": [make_cve("CVE-2026-10003", "Third CVE")]},
             }
 
             def nvd_opener(req, timeout, allow_redirects):
                 seen_urls.append(req.full_url)
                 if "lastModStartDate=" in req.full_url:
-                    body = json.dumps({"totalResults": 0, "vulnerabilities": []}).encode("utf-8")
+                    body = json.dumps({"startIndex": 0, "totalResults": 0, "vulnerabilities": []}).encode("utf-8")
                     return _FakeResp(body, url=req.full_url, ctype="application/json")
                 idx_val = "0"
                 if "startIndex=1" in req.full_url:
@@ -577,6 +577,220 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
             self.assertEqual(imported_cves, {"CVE-2026-10001", "CVE-2026-10002", "CVE-2026-10003"})
         finally:
             gate.close()
+
+
+
+    def test_10_nvd_window_end_persists_and_stays_fixed_across_pages(self):
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import parse_qs, urlsplit
+        from .http_client import FetchResult
+
+        src = SOURCES_BY_CODE["nvd_api"]
+        t1 = datetime(2026, 2, 1, 10, 0, 0, tzinfo=timezone.utc)
+        t2 = t1 + timedelta(hours=3)
+        self.pipeline.save_nvd_sync_state(src, 0, "2026-01-01T00:00:00.000Z")
+
+        queries = []
+        ids = ["CVE-2026-20001", "CVE-2026-20002"]
+
+        class _Client:
+            def get(self, url, **kw):
+                q = parse_qs(urlsplit(url).query)
+                queries.append(q)
+                idx = int(q["startIndex"][0])
+                cve_id = ids[idx]
+                body = {
+                    "startIndex": idx,
+                    "resultsPerPage": 1,
+                    "totalResults": 2,
+                    "vulnerabilities": [
+                        {
+                            "cve": {
+                                "id": cve_id,
+                                "published": "2026-01-10T00:00:00.000Z",
+                                "lastModified": "2026-01-15T00:00:00.000Z",
+                                "descriptions": [{"lang": "en", "value": f"Desc {cve_id}"}],
+                            }
+                        }
+                    ],
+                }
+                return FetchResult(json.dumps(body).encode("utf-8"), 200, url, {"Content-Type": "application/json"}, 1)
+
+        r1 = run_cycle(self.pipeline, _Client(), self.registry, sources=[src], limit=1, max_pages=1, force=True, now_dt=t1)
+        self.assertEqual(r1[0]["status"], "completed")
+        st1 = self.pipeline.get_source_sync_state(src)
+        self.assertEqual(st1["nvd_start_index"], 1)
+        self.assertEqual(st1["nvd_last_mod_end"], "2026-01-01T00:00:00.000Z")
+        self.assertEqual(st1["nvd_window_end"], "2026-02-01T10:00:00.000Z")
+
+        r2 = run_cycle(self.pipeline, _Client(), self.registry, sources=[src], limit=1, max_pages=1, force=True, now_dt=t2)
+        self.assertEqual(r2[0]["status"], "completed")
+        self.assertEqual(queries[0]["lastModStartDate"][0], queries[1]["lastModStartDate"][0])
+        self.assertEqual(queries[0]["lastModEndDate"][0], queries[1]["lastModEndDate"][0])
+        self.assertEqual(queries[1]["lastModEndDate"][0], "2026-02-01T10:00:00.000Z")
+
+        st2 = self.pipeline.get_source_sync_state(src)
+        self.assertEqual(st2["nvd_start_index"], 0)
+        self.assertEqual(st2["nvd_last_mod_end"], "2026-02-01T10:00:00.000Z")
+        self.assertIsNone(st2["nvd_window_end"])
+
+    def test_11_partial_and_running_do_not_advance_nvd_or_taxii_cursor(self):
+        from unittest.mock import patch
+        from .http_client import FetchResult
+
+        taxii_src = SOURCES_BY_CODE["mitre_taxii"]
+        nvd_src = SOURCES_BY_CODE["nvd_api"]
+        self.pipeline.save_taxii_cursor(taxii_src, "cursor-initial", True)
+        self.pipeline.save_nvd_sync_state(nvd_src, 0, "2026-01-01T00:00:00.000Z", None)
+
+        class _Client:
+            def get(self, url, **kw):
+                if "nvd.nist.gov" in url:
+                    body = {
+                        "startIndex": 0,
+                        "resultsPerPage": 1,
+                        "totalResults": 3,
+                        "vulnerabilities": [
+                            {
+                                "cve": {
+                                    "id": "CVE-2026-30001",
+                                    "published": "2026-01-05T00:00:00.000Z",
+                                    "lastModified": "2026-01-06T00:00:00.000Z",
+                                    "descriptions": [{"lang": "en", "value": "Partial test"}],
+                                }
+                            }
+                        ],
+                    }
+                    hdrs = {"Content-Type": "application/json"}
+                else:
+                    body = {
+                        "more": True,
+                        "next": "cursor-should-not-save",
+                        "objects": [
+                            {
+                                "type": "attack-pattern",
+                                "spec_version": "2.1",
+                                "id": "attack-pattern--00000000-0000-4000-8000-000000000011",
+                                "created": "2026-01-01T00:00:00.000Z",
+                                "modified": "2026-01-01T00:00:00.000Z",
+                                "name": "Partial Guard Technique",
+                            }
+                        ],
+                    }
+                    hdrs = {"Content-Type": "application/taxii+json;version=2.1"}
+                return FetchResult(json.dumps(body).encode("utf-8"), 200, url, hdrs, 1)
+
+        for status_name in ("partial", "running"):
+            fake_outcome = {
+                "final_status": status_name,
+                "run_ids": [1],
+                "run_statuses": [status_name],
+                "pages": 1,
+                "validation": {"processed": 0},
+                "import": {"processed": 0},
+                "recovered": {"validated_stage": 0, "imported_stage": 0},
+            }
+            with patch.object(self.pipeline, "ingest_pages", return_value=fake_outcome):
+                res = run_cycle(
+                    self.pipeline,
+                    _Client(),
+                    self.registry,
+                    sources=[taxii_src, nvd_src],
+                    limit=1,
+                    max_pages=1,
+                    force=True,
+                )
+            self.assertEqual([r["status"] for r in res], [status_name, status_name])
+            st_taxii = self.pipeline.get_source_sync_state(taxii_src)
+            st_nvd = self.pipeline.get_source_sync_state(nvd_src)
+            self.assertEqual(st_taxii["taxii_cursor"], "cursor-initial")
+            self.assertEqual(st_nvd["nvd_start_index"], 0)
+            self.assertEqual(st_nvd["nvd_last_mod_end"], "2026-01-01T00:00:00.000Z")
+            self.assertIsNone(st_nvd["nvd_window_end"])
+
+    def test_12_nvd_bad_start_index_missing_total_duplicate_cve_and_invalid_record_block_progress(self):
+        from .http_client import FetchResult
+
+        src = SOURCES_BY_CODE["nvd_api"]
+        good_cve = {
+            "cve": {
+                "id": "CVE-2026-40001",
+                "published": "2026-01-01T00:00:00.000Z",
+                "lastModified": "2026-01-02T00:00:00.000Z",
+                "descriptions": [{"lang": "en", "value": "Valid CVE"}],
+            }
+        }
+        bad_cases = [
+            ("wrong_start_index", [{"startIndex": 99, "totalResults": 2, "vulnerabilities": [good_cve]}], 1, 1),
+            ("missing_total_results", [{"startIndex": 0, "vulnerabilities": [good_cve]}], 1, 1),
+            ("intra_page_dup_cve", [{"startIndex": 0, "totalResults": 2, "vulnerabilities": [good_cve, good_cve]}], 2, 1),
+            ("invalid_cve_record", [{"startIndex": 0, "totalResults": 2, "vulnerabilities": [good_cve, {"cve": {"id": "BAD"}}]}], 2, 1),
+            (
+                "cross_page_dup_cve",
+                [
+                    {"startIndex": 0, "totalResults": 2, "vulnerabilities": [good_cve]},
+                    {"startIndex": 1, "totalResults": 2, "vulnerabilities": [good_cve]},
+                ],
+                1,
+                2,
+            ),
+        ]
+
+        for label, pages, lim, mp in bad_cases:
+            with self.subTest(case=label):
+                self.pipeline.save_nvd_sync_state(src, 0, "2026-01-01T00:00:00.000Z", None)
+                call_idx = [0]
+
+                class _Client:
+                    def get(self, url, **kw):
+                        body = pages[min(call_idx[0], len(pages) - 1)]
+                        call_idx[0] += 1
+                        return FetchResult(json.dumps(body).encode("utf-8"), 200, url, {"Content-Type": "application/json"}, 1)
+
+                r = run_cycle(self.pipeline, _Client(), self.registry, sources=[src], limit=lim, max_pages=mp, force=True)
+                self.assertEqual(r[0]["status"], "failed")
+                st = self.pipeline.get_source_sync_state(src)
+                self.assertEqual(st["nvd_start_index"], 0)
+                self.assertEqual(st["nvd_last_mod_end"], "2026-01-01T00:00:00.000Z")
+                self.assertIsNone(st["nvd_window_end"])
+
+    def test_13_nvd_legacy_offset_without_window_end_resets_to_zero(self):
+        from urllib.parse import parse_qs, urlsplit
+        from .http_client import FetchResult
+
+        src = SOURCES_BY_CODE["nvd_api"]
+        self.pipeline.save_nvd_sync_state(src, 2, "2026-01-01T00:00:00.000Z", None)
+
+        seen_starts = []
+
+        class _Client:
+            def get(self, url, **kw):
+                q = parse_qs(urlsplit(url).query)
+                idx = int(q["startIndex"][0])
+                seen_starts.append(idx)
+                body = {
+                    "startIndex": idx,
+                    "resultsPerPage": 1,
+                    "totalResults": 1,
+                    "vulnerabilities": [
+                        {
+                            "cve": {
+                                "id": "CVE-2026-50001",
+                                "published": "2026-01-05T00:00:00.000Z",
+                                "lastModified": "2026-01-06T00:00:00.000Z",
+                                "descriptions": [{"lang": "en", "value": "Legacy offset recovery"}],
+                            }
+                        }
+                    ],
+                }
+                return FetchResult(json.dumps(body).encode("utf-8"), 200, url, {"Content-Type": "application/json"}, 1)
+
+        r = run_cycle(self.pipeline, _Client(), self.registry, sources=[src], limit=1, max_pages=1, force=True)
+        self.assertEqual(r[0]["status"], "completed")
+        self.assertEqual(seen_starts, [0])
+        st = self.pipeline.get_source_sync_state(src)
+        self.assertEqual(st["nvd_start_index"], 0)
+        self.assertIsNone(st["nvd_window_end"])
 
 
 if __name__ == "__main__":

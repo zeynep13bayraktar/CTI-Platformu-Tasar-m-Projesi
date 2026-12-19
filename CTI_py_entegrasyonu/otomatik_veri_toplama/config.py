@@ -1,6 +1,6 @@
 """Veri kaynaklari ve genel yapilandirma ayarlari (OSINT, RSS, TAXII, API).
 
-ONEMLI: Buradaki SourceConfig.id degerleri (101..104) yalnizca yerel SQLite
+ONEMLI: Buradaki SourceConfig.id degerleri (101..105) yalnizca yerel SQLite
 staging katmanina aittir; PostgreSQL cti.data_sources.id (1..4) numaralariyla
 cakismamasi icin bilerek ayrilmistir. PostgreSQL entegrasyonunda ID yerine
 yetkili source_code eslemesi kullanilmalidir.
