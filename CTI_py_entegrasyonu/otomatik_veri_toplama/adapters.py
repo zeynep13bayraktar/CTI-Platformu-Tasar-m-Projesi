@@ -255,6 +255,24 @@ class CisaKevApiAdapter(BaseAdapter):
 
 
 class NvdApiAdapter(BaseAdapter):
+    MAX_WINDOW_DAYS = 120
+
+    @staticmethod
+    def _parse_iso(value: str):
+        if not value:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _fmt_nvd(dt: datetime) -> str:
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
     def collect(
         self,
         client: SafeHttpClient,
@@ -265,24 +283,23 @@ class NvdApiAdapter(BaseAdapter):
         start_index: int = 0,
         last_mod_start: str = None,
     ) -> CollectionBatch:
-        page_size = max(1, min(limit, 100))
+        page_size = max(1, min(int(limit or DEFAULT_ITEM_LIMIT), 100))
         now_dt = datetime.now(timezone.utc)
-        last_mod_end = now_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-        mod_start_param = None
-        if last_mod_start:
-            try:
-                start_dt = datetime.fromisoformat(str(last_mod_start).replace("Z", "+00:00"))
-                if start_dt.tzinfo is None:
-                    start_dt = start_dt.replace(tzinfo=timezone.utc)
-                max_window = now_dt - timedelta(days=120)
-                if start_dt < max_window:
-                    start_dt = max_window
-                mod_start_param = start_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            except ValueError:
-                mod_start_param = None
-
         cur_index = max(0, int(start_index or 0))
+        saved_mod_dt = self._parse_iso(last_mod_start)
+
+        # 120 gunu asan gecmis kirpilmadan ardisik pencereye bolunur
+        window_start_dt = saved_mod_dt
+        window_end_dt = None
+        if window_start_dt is not None:
+            max_end_dt = window_start_dt + timedelta(days=self.MAX_WINDOW_DAYS)
+            window_end_dt = min(now_dt, max_end_dt)
+            if window_end_dt < window_start_dt:
+                window_end_dt = window_start_dt
+
+        mod_start_param = self._fmt_nvd(window_start_dt) if window_start_dt is not None else None
+        mod_end_param = self._fmt_nvd(window_end_dt) if window_end_dt is not None else None
+
         seen_indices = set()
         pages_fetched = 0
         all_objects = []
@@ -291,8 +308,11 @@ class NvdApiAdapter(BaseAdapter):
         skipped_invalid = 0
         changed_available = 0
         last_result = None
+        total_results = 0
         has_more = False
-        next_index = 0
+        next_index = cur_index
+        # Sayfalama bitmeden nvd_last_mod_end ilerletilmez
+        committed_last_mod_end = last_mod_start
 
         while pages_fetched < max(1, int(max_pages or 1)):
             if cur_index in seen_indices:
@@ -300,9 +320,9 @@ class NvdApiAdapter(BaseAdapter):
             seen_indices.add(cur_index)
 
             params = {"resultsPerPage": page_size, "startIndex": cur_index}
-            if mod_start_param:
+            if mod_start_param and mod_end_param:
                 params["lastModStartDate"] = mod_start_param
-                params["lastModEndDate"] = last_mod_end
+                params["lastModEndDate"] = mod_end_param
 
             url = f"{self.source.endpoint_url}?{urlencode(params)}"
             result = client.get(
@@ -316,14 +336,35 @@ class NvdApiAdapter(BaseAdapter):
             pages_fetched += 1
 
             raw_payload = json.loads(result.raw_bytes.decode("utf-8-sig"))
-            vulns = raw_payload.get("vulnerabilities") if isinstance(raw_payload, dict) else None
-            total_results = int(raw_payload.get("totalResults") or 0) if isinstance(raw_payload, dict) else 0
-            received_count = len(vulns) if isinstance(vulns, list) else 0
+            if not isinstance(raw_payload, dict) or not isinstance(raw_payload.get("vulnerabilities"), list):
+                raise ValueError("Gecersiz NVD API yaniti: 'vulnerabilities' listesi eksik.")
+
+            vulns = raw_payload["vulnerabilities"]
+            total_results = int(raw_payload.get("totalResults") or 0)
+            received_count = len(vulns)
+
+            if received_count > page_size:
+                raise ValueError(
+                    f"NVD API istenen limitten ({page_size}) fazla kayit ({received_count}) dondurdu; startIndex ilerletilmedi."
+                )
+
+            if received_count == 0:
+                if total_results > cur_index:
+                    raise ValueError(
+                        f"NVD API totalResults={total_results} iken startIndex={cur_index} icin bos sayfa dondurdu."
+                    )
+                has_more = False
+                next_index = 0
+                committed_last_mod_end = mod_end_param if mod_end_param else self._fmt_nvd(now_dt)
+                break
 
             objects, stats = normalize_nvd_json(result.raw_bytes, registry=registry, limit=page_size, return_stats=True)
             total_available += stats["total_available"]
             skipped_invalid += stats["skipped_invalid"]
             changed_available += stats["changed_available"]
+
+            advanced = cur_index + received_count
+            page_has_more = advanced < total_results
 
             if objects:
                 all_objects.extend(objects)
@@ -336,19 +377,19 @@ class NvdApiAdapter(BaseAdapter):
                         raw_size_bytes=len(result.raw_bytes),
                         raw_bytes=result.raw_bytes if self.source.store_raw_content else b"",
                         requested_cursor=str(cur_index),
-                        next_cursor=str(cur_index + received_count) if received_count else None,
-                        more=(cur_index + received_count < total_results),
+                        next_cursor=str(advanced) if page_has_more else None,
+                        more=page_has_more,
                     )
                     all_pages.append(PagePayload(raw_text, digest, cnt, ev))
 
-            advanced = cur_index + received_count
-            if received_count > 0 and advanced < total_results:
+            if page_has_more:
                 has_more = True
                 next_index = advanced
                 cur_index = advanced
             else:
                 has_more = False
                 next_index = 0
+                committed_last_mod_end = mod_end_param if mod_end_param else self._fmt_nvd(now_dt)
                 break
 
         stats_summary = {
@@ -361,9 +402,14 @@ class NvdApiAdapter(BaseAdapter):
             "next_start_index": next_index,
             "total_results": total_results if last_result else 0,
             "last_mod_start_date": mod_start_param,
-            "last_mod_end_date": last_mod_end,
+            "last_mod_end_date": committed_last_mod_end,
         }
-        empty_valid = (len(all_pages) == 0 and last_result is not None and last_result.status == 200)
+        empty_valid = (
+            len(all_pages) == 0
+            and total_results == 0
+            and last_result is not None
+            and last_result.status == 200
+        )
         return CollectionBatch(
             source=self.source,
             request_url=last_result.url if last_result else self.source.endpoint_url,
@@ -377,9 +423,8 @@ class NvdApiAdapter(BaseAdapter):
             stats=stats_summary,
             empty_valid=empty_valid,
             next_start_index=next_index,
-            last_mod_end=last_mod_end,
+            last_mod_end=committed_last_mod_end,
         )
-
 ADAPTER_MAP = {
     "nvd_api": NvdApiAdapter,
     "mitre_taxii": MitreTaxiiAdapter,

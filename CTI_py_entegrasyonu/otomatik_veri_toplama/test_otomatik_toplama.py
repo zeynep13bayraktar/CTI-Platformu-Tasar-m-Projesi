@@ -528,6 +528,9 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
 
             def nvd_opener(req, timeout, allow_redirects):
                 seen_urls.append(req.full_url)
+                if "lastModStartDate=" in req.full_url:
+                    body = json.dumps({"totalResults": 0, "vulnerabilities": []}).encode("utf-8")
+                    return _FakeResp(body, url=req.full_url, ctype="application/json")
                 idx_val = "0"
                 if "startIndex=1" in req.full_url:
                     idx_val = "1"
@@ -538,25 +541,32 @@ class OtomatikVeriToplamaTest(unittest.TestCase):
 
             client = SafeHttpClient(gate, opener_factory=nvd_opener, clock=clock, sleep=fake_sleep)
 
-            # 1. tur: max_pages=1 -> startIndex=0 alir, nvd_start_index=1 kaydeder
+            # 1. tur: max_pages=1 -> startIndex=0 alir, sayfalama bitmedigi icin last_mod_end henuz yazilmaz
             r1 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
             self.assertEqual(r1[0]["status"], "completed")
             st1 = self.pipeline.get_source_sync_state(src)
             self.assertEqual(st1["nvd_start_index"], 1)
-            self.assertIsNotNone(st1["nvd_last_mod_end"])
+            self.assertIsNone(st1["nvd_last_mod_end"])
 
             # Cooldown penceresini gecir ki r2 beklemeden ilerlesin
             now_box[0] += 120.0
 
-            # 2. tur: max_pages=2 -> startIndex=1 ve startIndex=2 alir, bitince 0'a sifirlar
+            # 2. tur: max_pages=2 -> ayni filtresiz katalogdan devam eder, bitince 0'a sifirlar ve last_mod_end yazar
             r2 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=2, force=True)
             self.assertEqual(r2[0]["status"], "completed")
             self.assertTrue(any("startIndex=1" in u for u in seen_urls))
             self.assertTrue(any("startIndex=2" in u for u in seen_urls))
-            self.assertTrue(any("lastModStartDate=" in u and "lastModEndDate=" in u for u in seen_urls[1:]))
+            self.assertFalse(any("lastModStartDate=" in u for u in seen_urls))
             st2 = self.pipeline.get_source_sync_state(src)
             self.assertEqual(st2["nvd_start_index"], 0)
             self.assertIsNotNone(st2["nvd_last_mod_end"])
+
+            # 3. tur: tam katalog bittikten sonra artimli lastModStartDate/lastModEndDate penceresi gonderilir
+            now_box[0] += 120.0
+            r3 = run_cycle(self.pipeline, client, self.registry, sources=[src], limit=1, max_pages=1, force=True)
+            self.assertEqual(r3[0]["status"], "empty_valid")
+            self.assertIn("lastModStartDate=", seen_urls[-1])
+            self.assertIn("lastModEndDate=", seen_urls[-1])
 
             imported_cves = {
                 json.loads(r["payload"])["name"]
